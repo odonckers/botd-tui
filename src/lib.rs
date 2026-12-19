@@ -7,6 +7,8 @@
 //! keeps exactly the thread on screen subscribed.
 
 mod action;
+pub mod cli;
+pub mod config;
 mod edit;
 mod model;
 mod notify;

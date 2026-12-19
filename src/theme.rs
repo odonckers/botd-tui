@@ -2,7 +2,7 @@
 //! the terminal's sixteen named colors, so the user's terminal theme
 //! decides how each looks, light or dark.
 
-use botd_config::value::{Border, Panes};
+use crate::config::{Border, Panes};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;

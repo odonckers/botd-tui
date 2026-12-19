@@ -1,0 +1,27 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH botui 1 "" botui "botui manual"
+.SH NAME
+botui \- The terminal client for botd. With no command, it opens on the default bot\*(Aqs standing thread, or with the picker open when there is no default bot
+.SH SYNOPSIS
+\fBbotui\fR [\fB\-\-host\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fB\-V\fR|\fB\-\-version\fR] [\fIsubcommands\fR]
+.SH DESCRIPTION
+The terminal client for botd. With no command, it opens on the default bot\*(Aqs standing thread, or with the picker open when there is no default bot
+.SH OPTIONS
+.TP
+\fB\-\-host\fR \fI<NAME>\fR
+The `[hosts]` entry in botd\*(Aqs configuration to connect to, in place of the default host
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+Print help
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+Print version
+.SH SUBCOMMANDS
+.TP
+botui\-attach(1)
+Open the TUI on one bot, session or thread
+.SH "SEE ALSO"
+.BR botd (1)
+.PP
+The documentation at https://tui.botd.sh.

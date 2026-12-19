@@ -956,7 +956,7 @@ fn the_focused_pane_is_drawn_in_the_accent_color() {
 
 #[test]
 fn the_border_style_comes_from_the_look() {
-    use botd_config::value::Border;
+    use botd_tui::config::Border;
     for (border, corner) in [
         (Border::Rounded, "╭"),
         (Border::Plain, "┌"),
@@ -1158,7 +1158,7 @@ fn the_options_bar_draws_keys_without_a_background() {
 
 #[test]
 fn relaxed_spaces_the_panes_and_compact_draws_one_line_between_them() {
-    use botd_config::value::{Border, Panes};
+    use botd_tui::config::{Border, Panes};
     let mut ui = Ui::new(100, 24);
     ui.with_session(&running("say hi"));
     ui.keys("<down><enter>");
@@ -1192,7 +1192,7 @@ fn relaxed_spaces_the_panes_and_compact_draws_one_line_between_them() {
 
 #[test]
 fn review_findings_on_the_task_pane() {
-    use botd_config::value::{Border, Panes};
+    use botd_tui::config::{Border, Panes};
     use botd_tui::{Overlay, Target};
     // A compact tap lands on the row drawn, focused or not.
     let mut ui = Ui::new(110, 10);
@@ -1732,7 +1732,7 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
     assert_eq!(
         ui.effects,
         [Effect::NewTab(vec![
-            "bot".to_owned(),
+            "botui".to_owned(),
             "attach".to_owned(),
             "--thread".to_owned(),
             THREAD.to_string(),
@@ -1763,7 +1763,7 @@ fn the_terminal_hears_the_tab_name_status_and_resume_command() {
     assert_eq!(
         wanted.resume,
         Some(vec![
-            "bot".to_owned(),
+            "botui".to_owned(),
             "attach".to_owned(),
             "--thread".to_owned(),
             THREAD.to_string(),
@@ -1772,10 +1772,10 @@ fn the_terminal_hears_the_tab_name_status_and_resume_command() {
     let title = "c2F5IGhp"; // "say hi"
     assert_eq!(
         wanted.status[0],
-        format!("state=blocked:kind=permission:app=bot:title={title}")
+        format!("state=blocked:kind=permission:app=botui:title={title}")
     );
     let child = format!(
-        "state=blocked:kind=permission:id=decision/{}:app=bot:title={title}:msg=",
+        "state=blocked:kind=permission:id=decision/{}:app=botui:title={title}:msg=",
         REQUEST.to_string().replace('-', "")
     );
     assert!(wanted.status[1].starts_with(&child), "{}", wanted.status[1]);

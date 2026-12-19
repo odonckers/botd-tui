@@ -1,27 +1,50 @@
 [package]
 name = "botd-tui"
-description = "botd's ratatui terminal user interface"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-homepage.workspace = true
+description = "botui, the terminal client for botd: a focused ratatui front end built on botd-client"
+version = "0.3.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+repository = "https://github.com/odonckers/botd-tui"
+homepage = "https://tui.botd.sh"
+readme = "README.md"
+keywords = ["botd", "tui", "ratatui", "agents", "terminal"]
+categories = ["command-line-utilities"]
+
+[[bin]]
+name = "botui"
+path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23.1"
-botd-client.workspace = true
-botd-config.workspace = true
+# botd's Rust client package, the only way botui reaches botd. Pinned to a
+# botd commit until the next botd release publishes what botui uses; then it
+# moves to a crates.io version. botd-config is here only for `[hosts]`,
+# which botd-client reads to pick a daemon.
+botd-client = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53" }
+botd-config = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53" }
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.10.9"
 tokio = { version = "1.54.1", features = ["macros", "rt", "signal", "sync", "time"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 unicode-width = "0.2"
 # v7 ids for the sessions, turns and items the TUI creates.
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
 
-[lints]
-workspace = true
-
 [dev-dependencies]
-botd-domain = { workspace = true, features = ["testing"] }
+botd-domain = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53", features = ["testing"] }
+clap_mangen = "0.3.4"
+tempfile = "3"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+must_use_candidate = "allow"

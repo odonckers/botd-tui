@@ -47,11 +47,11 @@ pub struct Setup {
 }
 
 impl Setup {
-    pub fn from_config(config: &botd_config::Config) -> Self {
+    pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
             look: Look::from_env(config.tui.border, config.tui.panes),
             tools: Tools::from_config(&config.tools),
-            rex: config.tui.rex == botd_config::value::Rex::Auto,
+            rex: config.tui.rex == crate::config::Rex::Auto,
             notices: crate::notify::Notices::from_config(&config.notifications),
         }
     }

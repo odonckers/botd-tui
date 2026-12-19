@@ -14,7 +14,7 @@ use crate::side::{self, Queued};
 use std::fmt::Write as _;
 
 /// The `app` every status record carries.
-const APP: &str = "bot";
+const APP: &str = "botui";
 /// The longest `title` and `msg` OSC 7501 takes, decoded.
 const TITLE_MAX: usize = 192;
 const MSG_MAX: usize = 2048;
@@ -92,13 +92,13 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     }
 }
 
-/// The command that opens thread `id`: `bot attach <bot>` for a bot's own
-/// thread, else `bot attach --thread <id>`.
+/// The command that opens thread `id`: `botui attach <bot>` for a bot's own
+/// thread, else `botui attach --thread <id>`.
 pub fn attach(shell: &ShellSnapshot, id: ThreadId) -> Vec<String> {
     match shell.bots.iter().find(|b| b.standing_thread == Some(id)) {
-        Some(bot) => vec!["bot".into(), "attach".into(), bot.name.clone()],
+        Some(bot) => vec!["botui".into(), "attach".into(), bot.name.clone()],
         None => vec![
-            "bot".into(),
+            "botui".into(),
             "attach".into(),
             "--thread".into(),
             id.to_string(),

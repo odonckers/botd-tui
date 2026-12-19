@@ -15,7 +15,7 @@ pub struct Notices {
 }
 
 impl Notices {
-    pub fn from_config(config: &botd_config::schema::Notifications) -> Self {
+    pub fn from_config(config: &crate::config::Notifications) -> Self {
         Self {
             events: config.events.clone(),
             bell: config.bell,
@@ -56,7 +56,7 @@ pub fn desktop(notification: &Notification) -> Option<Vec<String>> {
     } else if cfg!(unix) {
         Some(vec![
             "notify-send".into(),
-            "--app-name=bot".into(),
+            "--app-name=botui".into(),
             title,
             body,
         ])

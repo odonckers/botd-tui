@@ -2,10 +2,10 @@
 //! the update function hit-tests pointer events against the same layout
 //! the frame is drawn from.
 
+use crate::config::{Border, Panes};
 use botd_client::domain::ThreadId;
 use botd_client::protocol::{ShellSnapshot, ThreadStatus};
 use botd_client::{Status, SyncState};
-use botd_config::value::{Border, Panes};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Style;
@@ -687,7 +687,7 @@ pub fn edge(model: &Model, has_focus: bool) -> Style {
 fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     let shell = data.shell();
     let (title, project) = match &model.screen {
-        Screen::Empty => ("bot".to_owned(), String::new()),
+        Screen::Empty => ("botui".to_owned(), String::new()),
         Screen::Draft { root, .. } => ("New session".to_owned(), folder_name(root)),
         Screen::Thread(id) => {
             let summary = shell.and_then(|s| s.thread(*id));

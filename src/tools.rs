@@ -27,7 +27,7 @@ pub struct Tools {
 }
 
 impl Tools {
-    pub fn from_config(tools: &botd_config::schema::Tools) -> Self {
+    pub fn from_config(tools: &crate::config::Tools) -> Self {
         Self {
             diff: tools.diff.clone(),
             git: tools.git.clone(),
