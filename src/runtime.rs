@@ -54,7 +54,7 @@ impl Setup {
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
             avatars: config.tui.avatars,
-            look: Look::from_env(config.tui.border, config.tui.panes),
+            look: Look::from_env(),
             tools: Tools::from_config(&config.tools),
             rex: config.tui.rex == crate::config::Rex::Auto,
             notices: crate::notify::Notices::from_config(&config.notifications),
@@ -228,7 +228,7 @@ async fn interact(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
-            let effects = crate::update(&mut model, event, &data);
+            let effects = crate::update::step(&mut model, event, &data);
             let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
             (effects, projects)
         };
@@ -623,10 +623,11 @@ impl Screen {
             let found = look_at(&folder);
             model.folders.insert(folder, found);
         }
-        let mut slot = None;
+        let (mut slot, mut targets) = (None, None);
         self.0.draw(|frame| {
-            slot = crate::view::paint(frame, model, data, pictures.enabled);
+            (slot, targets) = crate::view::paint(frame, model, data, pictures.enabled);
         })?;
+        model.center_targets = targets;
         pictures.sync(slot, focused);
         Ok(())
     }

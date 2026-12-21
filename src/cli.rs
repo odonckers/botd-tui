@@ -4,7 +4,7 @@
 use clap::{Args, Parser, Subcommand};
 
 /// The terminal client for botd. With no command, it opens on the
-/// default bot's standing thread, or with the picker open when there is
+/// default bot's standing thread, or with the Command Center open when there is
 /// no default bot.
 #[derive(Parser, Debug)]
 #[command(name = "botui", version)]

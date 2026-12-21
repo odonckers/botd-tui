@@ -8,10 +8,13 @@
 
 mod action;
 mod avatar;
+mod center;
 pub mod cli;
+mod commands;
 pub mod config;
 mod contacts;
 mod edit;
+mod leader;
 mod model;
 mod notify;
 mod output;

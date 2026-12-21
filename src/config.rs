@@ -25,10 +25,11 @@ pub struct Tui {
     pub legacy_autostart: bool,
     /// `auto` uses Rex when `REX_BLOCK` is set; `off` never does.
     pub rex: Rex,
-    /// The lines drawn around the panes.
-    pub border: Border,
-    /// How the panes sit together.
-    pub panes: Panes,
+    // Parse old values without rewriting the file or offering alternate layouts.
+    #[serde(rename = "border")]
+    legacy_border: Border,
+    #[serde(rename = "panes")]
+    legacy_panes: Panes,
     pub avatars: Avatars,
 }
 
@@ -51,7 +52,7 @@ pub enum Rex {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Border {
+enum Border {
     #[default]
     Rounded,
     Plain,
@@ -62,7 +63,7 @@ pub enum Border {
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
-pub enum Panes {
+enum Panes {
     Relaxed,
     #[default]
     Boxed,
@@ -157,8 +158,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.tui.rex, Rex::Off);
-        assert_eq!(config.tui.border, Border::None);
-        assert_eq!(config.tui.panes, Panes::Compact);
+        assert_eq!(config.tui.legacy_border, Border::None);
+        assert_eq!(config.tui.legacy_panes, Panes::Compact);
         assert_eq!(config.tools.git.as_deref(), Some("lazygit"));
         assert_eq!(config.notifications.events, vec![NotifiedEvent::TurnFailed]);
         assert!(config.notifications.desktop && config.notifications.bell);
@@ -168,5 +169,19 @@ mod tests {
     fn a_misspelled_key_is_an_error() {
         assert!(Config::parse("[tui]\nborders = \"none\"").is_err());
         assert!(Config::parse("[hosts.nas]").is_err());
+    }
+
+    #[test]
+    fn every_legacy_appearance_pair_still_parses() {
+        for border in ["rounded", "plain", "thick", "double", "none"] {
+            for panes in ["relaxed", "boxed", "compact"] {
+                let text = format!("[tui]\nborder='{border}'\npanes='{panes}'");
+                let settings = Config::parse(&text).unwrap();
+                assert_eq!(
+                    crate::Setup::from_config(&settings).look,
+                    crate::Setup::from_config(&Config::default()).look
+                );
+            }
+        }
     }
 }

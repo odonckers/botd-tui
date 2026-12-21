@@ -34,6 +34,9 @@ pub enum State {
     /// Waits on the user's answer.
     Waiting,
     Idle,
+    Unknown,
+    Queued,
+    Cancelled,
     Done,
     Failed,
 }
@@ -46,16 +49,39 @@ impl State {
             Self::Working => (SPINNER[usize::from(spin) % SPINNER.len()], theme::working()),
             Self::Waiting => ("!", theme::attention()),
             Self::Idle => ("○", dim()),
+            Self::Unknown => ("?", dim()),
+            Self::Queued => ("·", dim()),
+            Self::Cancelled => ("-", dim()),
             Self::Done => ("✓", theme::ok()),
             Self::Failed => ("✗", theme::error()),
         }
     }
 
+    pub fn symbol(self, model: &Model) -> (&'static str, Style) {
+        let (mark, style) = self.mark(model.spin);
+        if !model.look.ascii {
+            return (mark, style);
+        }
+        (
+            match self {
+                Self::Working => "*",
+                Self::Done => "+",
+                Self::Queued => ".",
+                Self::Failed => "x",
+                Self::Idle => "o",
+                _ => mark,
+            },
+            style,
+        )
+    }
     pub const fn label(self) -> &'static str {
         match self {
             Self::Working => "working",
             Self::Waiting => "waiting on you",
             Self::Idle => "idle",
+            Self::Unknown => "unknown",
+            Self::Queued => "queued",
+            Self::Cancelled => "cancelled",
             Self::Done => "done",
             Self::Failed => "failed",
         }
@@ -64,10 +90,11 @@ impl State {
     const fn of_task(task: &TaskSummary) -> Self {
         match task.phase {
             _ if task.needs_user => Self::Waiting,
-            TaskPhase::Queued => Self::Idle,
+            TaskPhase::Queued => Self::Queued,
             TaskPhase::Working => Self::Working,
             TaskPhase::Done => Self::Done,
-            TaskPhase::Failed | TaskPhase::Cancelled => Self::Failed,
+            TaskPhase::Failed => Self::Failed,
+            TaskPhase::Cancelled => Self::Cancelled,
         }
     }
 
@@ -76,7 +103,8 @@ impl State {
             _ if summary.open_decisions > 0 => Self::Waiting,
             ThreadStatus::Running => Self::Working,
             ThreadStatus::Waiting => Self::Waiting,
-            ThreadStatus::Idle | ThreadStatus::Unknown => Self::Idle,
+            ThreadStatus::Idle => Self::Idle,
+            ThreadStatus::Unknown => Self::Unknown,
         }
     }
 
@@ -150,15 +178,29 @@ fn walk<'a>(node: &'a Node, path: &mut Vec<bool>, out: &mut Vec<(Vec<bool>, &'a 
 
 /// The tree drawing before a node at `path`: `├ ` or `└ ` under its
 /// parent, after a `│ ` or blank for each ancestor.
-pub fn branch(path: &[bool]) -> String {
+pub fn branch(path: &[bool], ascii: bool) -> String {
     let Some((last, above)) = path.split_last() else {
         return String::new();
     };
     let mut out: String = above
         .iter()
-        .map(|done| if *done { "  " } else { "│ " })
+        .map(|done| {
+            if *done {
+                "  "
+            } else if ascii {
+                "| "
+            } else {
+                "│ "
+            }
+        })
         .collect();
-    out.push_str(if *last { "└ " } else { "├ " });
+    out.push_str(if ascii {
+        "+ "
+    } else if *last {
+        "└ "
+    } else {
+        "├ "
+    });
     out
 }
 
@@ -190,7 +232,7 @@ pub fn cards(model: &Model, data: &Data) -> Vec<Card> {
     let Some(id) = model.thread() else {
         return Vec::new();
     };
-    let Some(shell) = data.shell() else {
+    let Some(shell) = data.live_shell() else {
         return Vec::new();
     };
     let Some(summary) = shell.thread(id) else {
@@ -471,7 +513,7 @@ fn first_line(text: &str) -> &str {
 /// that is.
 pub fn card(model: &Model, data: &Data, id: CardId) -> Option<Card> {
     if let CardId::Task(task) = id {
-        let shell = data.shell()?;
+        let shell = data.live_shell()?;
         let task = shell.task(task)?;
         let standing = shell.bot(task.bot).and_then(|b| b.standing_thread);
         return Some(task_card(shell, task, standing));
@@ -538,9 +580,9 @@ pub fn details(
             if let Some(card) = card {
                 out.heading("Threads");
                 for (path, node) in card.nodes() {
-                    let (mark, style) = node.state.mark(model.spin);
+                    let (mark, style) = node.state.symbol(model);
                     out.lines.push(Line::from(vec![
-                        Span::styled(branch(&path), dim()),
+                        Span::styled(branch(&path, model.look.ascii), dim()),
                         Span::styled(format!("{mark} "), style),
                         Span::raw(node.title.clone()),
                     ]));
@@ -626,9 +668,9 @@ fn task_details(
         out.text("none yet", dim());
     }
     for (path, node) in card.nodes() {
-        let (mark, style) = node.state.mark(model.spin);
+        let (mark, style) = node.state.symbol(model);
         out.lines.push(Line::from(vec![
-            Span::styled(branch(&path), dim()),
+            Span::styled(branch(&path, model.look.ascii), dim()),
             Span::styled(format!("{mark} "), style),
             Span::raw(node.title.clone()),
         ]));
@@ -711,10 +753,10 @@ mod tests {
 
     #[test]
     fn branches_draw_the_tree() {
-        assert_eq!(branch(&[]), "");
-        assert_eq!(branch(&[false]), "├ ");
-        assert_eq!(branch(&[true]), "└ ");
-        assert_eq!(branch(&[false, true]), "│ └ ");
-        assert_eq!(branch(&[true, false]), "  ├ ");
+        assert_eq!(branch(&[], false), "");
+        assert_eq!(branch(&[false], false), "├ ");
+        assert_eq!(branch(&[true], false), "└ ");
+        assert_eq!(branch(&[false, true], false), "│ └ ");
+        assert_eq!(branch(&[true, false], false), "  ├ ");
     }
 }

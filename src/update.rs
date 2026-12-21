@@ -76,6 +76,14 @@ fn answerable_request<'a>(
 }
 
 pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
+    let effects = step(model, event, data);
+    model.center_targets = crate::center::targets(model, data);
+    effects
+}
+
+// The runtime saves the hit map from the actual terminal frame.
+pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
+    crate::center::reconcile(model, data);
     let contacts = model.in_contacts();
     if contacts
         && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
@@ -121,7 +129,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
                 model.directory = crate::contacts::Directory::default();
                 model.screen = Screen::Empty;
                 model.overlay = None;
-                show_picker(model, Action::Contacts);
+                show_picker(model, Action::Contacts, data);
             }
             if let Some(text) = text {
                 restore(model, thread, text);
@@ -150,6 +158,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             Vec::new()
         }
         Event::Paste(text) => {
+            crate::commands::literal(model, data);
             paste(model, &text);
             Vec::new()
         }
@@ -167,6 +176,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
         }
         // A mirror change needs only `settle`, below.
         Event::Changed | Event::Key(_) | Event::Focus(_) => Vec::new(),
+        Event::Mouse(_) if model.slash.take().is_some() => vec![],
         Event::Mouse(mouse) => pointer(model, mouse, data),
     };
     settle_directory(model, contacts);
@@ -215,6 +225,7 @@ fn settle(model: &mut Model, data: &Data) {
         model.overlay = None;
     }
     see_request(model, data);
+    crate::commands::refresh(model, data);
     if matches!(model.focus, Focus::Composer(_)) && model.draft_key().is_none() {
         model.focus = Focus::Transcript;
     }
@@ -232,25 +243,18 @@ fn settle(model: &mut Model, data: &Data) {
     if model.focus == Focus::Side && !view::side_visible(model) {
         model.focus = Focus::Transcript;
     }
-    model.seen_contacts.clear();
-    if matches!(model.overlay, Some(Overlay::Picker(_))) {
-        let rows = view::picker_rows(model, data);
-        if let Some(Overlay::Picker(picker)) = &mut model.overlay {
-            picker.selected = picker.selected.min(rows.len().saturating_sub(1));
-            if picker.list == List::Contacts {
-                model.seen_contacts = rows
-                    .into_iter()
-                    .map(|r| match r.pick {
-                        Pick::Contact(target) => target,
-                        _ => None,
-                    })
-                    .collect();
-            }
-        }
+    settle_picker(model, data);
+    if data.live_shell().is_none()
+        && matches!(
+            model.overlay,
+            Some(Overlay::Task { .. } | Overlay::Details { .. })
+        )
+    {
+        model.overlay = None;
     }
     // A decision that arrives or goes moves the tasks below it; the
     // selection stays on the task it was on.
-    let decisions = crate::side::queue(data.shell()).len();
+    let decisions = crate::side::queue(data.live_shell()).len();
     if let Some(seen) = model.seen_decisions
         && model.side_selected >= seen
     {
@@ -294,6 +298,28 @@ fn see_request(model: &mut Model, data: &Data) {
 }
 
 fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
+    if let Some(effects) = crate::commands::key(model, data, key) {
+        return effects;
+    }
+    if !model.panes
+        && key.code == KeyCode::Char('g')
+        && key.modifiers == KeyModifiers::CONTROL
+        && let Some(Overlay::Picker(p)) = &mut model.overlay
+        && p.list == List::Sessions
+    {
+        p.by_state = !p.by_state;
+        p.selected = 0;
+        return vec![];
+    }
+    if !model.panes
+        && key.code == KeyCode::Tab
+        && key.modifiers.is_empty()
+        && let Some(Overlay::Picker(p)) = &mut model.overlay
+        && p.list == List::Sessions
+    {
+        crate::center::select(p, None);
+        return vec![];
+    }
     let pending = model.vim.pending.take();
     if pending.is_none() && counting(model, key) {
         return Vec::new();
@@ -309,6 +335,9 @@ fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
             Match::Action(action) => {
                 if context == Context::Panes {
                     model.panes = false;
+                    if !crate::leader::allowed(model, data, action) {
+                        return vec![];
+                    }
                 }
                 return run(model, context, action, data);
             }
@@ -413,7 +442,7 @@ fn text_input(model: &mut Model, key: KeyEvent) {
     model.vim.count = None;
 }
 
-fn paste(model: &mut Model, text: &str) {
+pub(crate) fn paste(model: &mut Model, text: &str) {
     match &mut model.overlay {
         Some(Overlay::Picker(picker)) => {
             if picker.list == List::Contacts {
@@ -512,7 +541,7 @@ fn toggle_output(model: &mut Model, data: &Data) {
     model.scroll = model.scroll.min(view::max_scroll(model, data, &layout));
 }
 
-fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
+pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
     let typed = model.vim.count.take();
     let count = typed.unwrap_or(1);
     let count16 = u16::try_from(count).unwrap_or(u16::MAX);
@@ -525,7 +554,9 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::FocusLeft | Action::FocusDown | Action::FocusUp | Action::FocusRight => {
             focus_toward(model, action);
         }
-        Action::OpenPicker | Action::Palette | Action::Contacts => show_picker(model, action),
+        Action::OpenPicker | Action::Palette | Action::Contacts => {
+            show_picker(model, action, data);
+        }
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
         Action::Close => model.overlay = None,
@@ -651,6 +682,15 @@ fn movement(
         Action::Up => at.saturating_sub(count),
         Action::Top => 0,
         _ => len.saturating_sub(1),
+    };
+    let context = if context == Context::Panes {
+        if model.focus == Focus::Side {
+            Context::Side
+        } else {
+            Context::Transcript
+        }
+    } else {
+        context
     };
     match context {
         Context::Transcript => {
@@ -861,7 +901,11 @@ fn focus_toward(model: &mut Model, action: Action) {
     }
 }
 
-fn show_picker(model: &mut Model, action: Action) {
+fn show_picker(model: &mut Model, action: Action, data: &Data) {
+    if action == Action::Palette {
+        model.command_scope = Some(crate::commands::Scope::current(model, data));
+    }
+
     let list = match action {
         Action::Palette => List::Commands,
         Action::Contacts if !model.in_contacts() => List::Contacts,
@@ -894,6 +938,12 @@ fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effec
         match pick {
             Pick::Run(context, action) => {
                 model.overlay = None;
+                if model.command_scope != Some(crate::commands::Scope::current(model, data))
+                    || !crate::commands::allowed(model, data, action)
+                {
+                    model.notice = Some("Command context changed".into());
+                    return vec![];
+                }
                 return run(model, context, action, data);
             }
             Pick::File(kind, file) => {
@@ -922,7 +972,7 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             }
         }
         Context::Side => {
-            let queue = crate::side::queue(data.shell());
+            let queue = crate::side::queue(data.live_shell());
             if let Some(&queued) = queue.get(model.side_selected) {
                 open(model, Pick::Thread(queued.thread()));
                 if let Queued::Agent(d) = queued
@@ -970,6 +1020,9 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
 
 /// The task pane's own actions on the task selected or open.
 fn task_action(model: &mut Model, action: Action, data: &Data) {
+    if data.live_shell().is_none() {
+        return;
+    }
     match action {
         Action::Details => {
             if let Some(card) = acted_card(model, data) {
@@ -1093,21 +1146,24 @@ fn tap_transcript(model: &mut Model, data: &Data, area: Rect, x: u16, y: u16) {
 fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
     let layout = view::layout(model, data);
     let (x, y) = (mouse.column, mouse.row);
+    if model.panes {
+        return leader_pointer(model, data, mouse, layout.transcript_box);
+    }
+    if let Some(effects) = center_pointer(model, data, mouse, layout.center) {
+        return effects;
+    }
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             model.notice = None;
             if let Some((_, action)) = layout.bar_targets.iter().find(|(r, _)| hit(*r, x, y)) {
-                let context = contexts(model, data)
-                    .into_iter()
-                    .find(|c| {
-                        action::ACTIONS
-                            .iter()
-                            .any(|s| s.context == *c && same(s.action, *action))
-                    })
-                    .unwrap_or(Context::Global);
+                let context = bar_context(model, data, action);
                 return run(model, context, *action, data);
             }
             match (&model.overlay, layout.overlay) {
+                (Some(Overlay::Picker(_)), None) => {
+                    model.overlay = None;
+                    return vec![];
+                }
                 (Some(Overlay::Picker(picker)), Some(area)) => {
                     if hit(layout.overlay_rows, x, y) {
                         let height = usize::from(layout.overlay_rows.height);
@@ -1201,7 +1257,7 @@ fn tap_side(model: &mut Model, data: &Data, side: Rect, (x, y): (u16, u16)) {
         return;
     }
     let at = first + usize::from(y - inner.y);
-    let decisions = crate::side::queue(data.shell()).len();
+    let decisions = crate::side::queue(data.live_shell()).len();
     match rows.get(at).and_then(|r| r.hit) {
         Some(Hit::Decision(n)) => {
             model.side_selected = n;
@@ -1219,4 +1275,95 @@ fn tap_side(model: &mut Model, data: &Data, side: Rect, (x, y): (u16, u16)) {
 /// The same action, whatever option an answer carries.
 fn same(a: Action, b: Action) -> bool {
     std::mem::discriminant(&a) == std::mem::discriminant(&b)
+}
+
+fn center_pointer(
+    model: &mut Model,
+    data: &Data,
+    mouse: MouseEvent,
+    center: Option<Rect>,
+) -> Option<Vec<Effect>> {
+    let (x, y) = (mouse.column, mouse.row);
+    if let Some(area) = center
+        && hit(area, x, y)
+    {
+        if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+            let target = crate::center::hit(model, data, area, y);
+            if target.is_none() {
+                return Some(vec![]);
+            }
+            if model.overlay.is_none() {
+                show_picker(model, Action::OpenPicker, data);
+            }
+            if let Some(Overlay::Picker(p)) = &mut model.overlay {
+                match target {
+                    Some(crate::center::Hit::Filter(f)) => crate::center::select(p, Some(f)),
+                    Some(crate::center::Hit::Entry(n, _)) => {
+                        p.selected = n;
+                        return Some(choose_and_run(model, Context::Picker, data));
+                    }
+                    None => {}
+                }
+            }
+            return Some(vec![]);
+        }
+        if matches!(
+            mouse.kind,
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp
+        ) && model.overlay.is_none()
+        {
+            show_picker(model, Action::OpenPicker, data);
+        }
+    }
+    None
+}
+
+fn bar_context(model: &Model, data: &Data, action: &Action) -> Context {
+    contexts(model, data)
+        .into_iter()
+        .find(|c| {
+            action::ACTIONS
+                .iter()
+                .any(|s| s.context == *c && same(s.action, *action))
+        })
+        .unwrap_or(Context::Global)
+}
+
+fn leader_pointer(model: &mut Model, data: &Data, mouse: MouseEvent, area: Rect) -> Vec<Effect> {
+    if mouse.kind == MouseEventKind::Down(MouseButton::Left) {
+        let action = crate::leader::hit(model, data, area, mouse.column, mouse.row);
+        model.panes = false;
+        if let Some(a) = action {
+            return run(model, Context::Panes, a, data);
+        }
+    }
+    vec![]
+}
+
+fn settle_picker(model: &mut Model, data: &Data) {
+    model.seen_contacts.clear();
+    if crate::center::focused(model).is_none() {
+        model.seen_session = None;
+    }
+    if matches!(model.overlay, Some(Overlay::Picker(_))) {
+        let rows = view::picker_rows(model, data);
+        if let Some(Overlay::Picker(picker)) = &mut model.overlay {
+            if picker.list == List::Sessions {
+                if let Some(row) = rows.get(picker.selected) {
+                    model.seen_session = Some((data.status.clone(), row.pick.clone()));
+                }
+            } else {
+                picker.selected = picker.selected.min(rows.len().saturating_sub(1));
+            }
+            if picker.list == List::Contacts {
+                model.seen_contacts = rows
+                    .into_iter()
+                    .map(|r| match r.pick {
+                        Pick::Contact(target) => target,
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
+    }
 }

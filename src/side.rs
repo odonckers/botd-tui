@@ -1,5 +1,5 @@
 //! The task pane, the task menu and the details overlay: decisions
-//! waiting at the top, then a card for each task with its thread tree.
+//! waiting at the top, then each task with its thread tree.
 //! The update function hit-tests taps against the same rows.
 
 use botd_client::domain::{Attention, DecisionKind, ThreadId, Timestamp};
@@ -8,12 +8,12 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
+use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
 use crate::model::{Data, Focus, Model};
 use crate::tasks::{self, Card, Target};
 use crate::theme::{self, Badge, bold, dim};
-use crate::view::{clip, edge, focused, pane, text_width};
+use crate::view::{clip, focused, pane, text_width};
 
 /// What a tap on a row of the pane does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,30 +112,35 @@ pub fn queue(shell: Option<&ShellSnapshot>) -> Vec<Queued<'_>> {
 
 /// How many rows of the pane can be selected: decisions, then tasks.
 pub fn choices(model: &Model, data: &Data) -> usize {
-    queue(data.shell()).len() + tasks::cards(model, data).len()
+    queue(data.live_shell()).len() + tasks::cards(model, data).len()
 }
 
 /// The task selected in the pane, if the selection is on a task.
 pub fn selected_card(model: &Model, data: &Data) -> Option<Card> {
-    let n = model.side_selected.checked_sub(queue(data.shell()).len())?;
+    let n = model
+        .side_selected
+        .checked_sub(queue(data.live_shell()).len())?;
     tasks::cards(model, data).into_iter().nth(n)
 }
 
 /// The pane's rows at `width`, and the range of rows the selection
 /// covers, which the pane keeps in view.
 pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)) {
+    let Some(shell) = data.live_shell() else {
+        return (
+            vec![plain(Line::styled("Tasks unavailable", dim()))],
+            (0, 0),
+        );
+    };
     let focus = focused(model) == Some(Focus::Side);
-    let empty = ShellSnapshot::default();
-    let shell = data.shell().unwrap_or(&empty);
-    let mut rows = vec![Row {
-        line: Line::styled("Decisions", bold()),
-        hit: None,
-    }];
+    let mut rows = Vec::new();
     let mut span = (0, 0);
     let queue = queue(Some(shell));
-    if queue.is_empty() {
-        rows.push(plain(Line::styled("  none waiting", dim())));
-    }
+    rows.push(plain(if queue.is_empty() {
+        Line::styled("Decisions   none waiting", dim())
+    } else {
+        Line::styled("Decisions", bold())
+    }));
     for (n, decision) in queue.iter().enumerate() {
         let chosen = n == model.side_selected;
         let style = if focus && chosen {
@@ -152,15 +157,20 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
         });
     }
     let cards = tasks::cards(model, data);
+    let spacious = model.size.1 >= 16;
+    if !cards.is_empty() && model.size.1 >= 10 {
+        rows.push(plain(crate::view::section_rule(model.look, width)));
+    }
     if cards.is_empty() {
-        rows.push(plain(Line::default()));
         rows.push(plain(Line::styled("No tasks yet", dim())));
     }
     for (n, card) in cards.iter().enumerate() {
-        rows.push(plain(Line::default()));
+        if n > 0 && spacious {
+            rows.push(plain(Line::default()));
+        }
         let chosen = queue.len() + n == model.side_selected;
         let start = rows.len();
-        card_rows(&mut rows, model, card, n, width, (focus, chosen));
+        task_rows(&mut rows, model, card, n, width, (focus, chosen));
         if chosen {
             span = (start, rows.len() - 1);
         }
@@ -172,9 +182,8 @@ fn plain(line: Line<'static>) -> Row {
     Row { line, hit: None }
 }
 
-/// A task as a card: its state and title on the top edge, what it is doing,
-/// then its thread tree unless folded.
-fn card_rows(
+/// Keep a task and its optional progress and worker rows together.
+fn task_rows(
     rows: &mut Vec<Row>,
     model: &Model,
     card: &Card,
@@ -182,62 +191,51 @@ fn card_rows(
     width: u16,
     (focus, chosen): (bool, bool),
 ) {
-    let set = model.look.border_set();
-    let edge_style = match (focus, chosen) {
-        (true, true) => theme::focused_border(),
-        (false, true) => Style::new(),
-        _ => theme::quiet_border(),
-    };
-    let title_style = if focus && chosen {
-        theme::accent().add_modifier(Modifier::BOLD)
+    let selected = focus && chosen;
+    let (mark, style) = card.state.symbol(model);
+    let title = clip(&card.title, width.saturating_sub(2));
+    let title_style = if selected {
+        theme::reversed().patch(bold())
     } else {
         bold()
     };
-    let inner = width.saturating_sub(4);
-    let (mark, mark_style) = card.state.mark(model.spin);
-    let title = clip(&card.title, inner.saturating_sub(3));
-    let used = 4 + text_width(&title) + 2;
-    let fill = set
-        .horizontal_top
-        .repeat(usize::from(width.saturating_sub(used)));
-    rows.push(Row {
-        line: Line::from(vec![
-            Span::styled(format!("{} ", set.top_left), edge_style),
-            Span::styled(format!("{mark} "), mark_style),
-            Span::styled(title, title_style),
-            Span::styled(format!(" {fill}{}", set.top_right), edge_style),
-        ]),
-        hit: Some(Hit::Card(n)),
-    });
-    let side = |spans: Vec<Span<'static>>| {
-        let used: u16 = spans.iter().map(|s| text_width(&s.content)).sum();
-        let mut line = vec![Span::styled(format!("{} ", set.vertical_left), edge_style)];
-        line.extend(spans);
-        line.push(Span::raw(
-            " ".repeat(usize::from(inner.saturating_sub(used))),
+    let inline = card.doing == card.state.label();
+    let mut spans = vec![
+        Span::styled(format!("{mark} "), style),
+        Span::styled(title, title_style),
+    ];
+    let used = text_width(&card.title)
+        .saturating_add(2)
+        .saturating_add(text_width(&card.doing));
+    if inline && used.saturating_add(2) <= width {
+        spans.push(Span::styled(
+            format!("{}{}", " ".repeat(usize::from(width - used)), card.doing),
+            dim(),
         ));
-        line.push(Span::styled(format!(" {}", set.vertical_right), edge_style));
-        Line::from(line)
-    };
+    }
     rows.push(Row {
-        line: side(vec![Span::styled(clip(&card.doing, inner), dim())]),
+        line: Line::from(spans),
         hit: Some(Hit::Card(n)),
     });
+    let detail = |text: &str| Row {
+        line: Line::styled(format!("  {}", clip(text, width.saturating_sub(2))), dim()),
+        hit: Some(Hit::Card(n)),
+    };
+    if !inline && !card.doing.is_empty() {
+        rows.push(detail(&card.doing));
+    }
     let nodes = card.nodes();
     if model.folded.contains(&card.id) {
-        let text = format!("▸ {} threads", nodes.len());
-        rows.push(Row {
-            line: side(vec![Span::styled(clip(&text, inner), dim())]),
-            hit: Some(Hit::Card(n)),
-        });
+        let arrow = if model.look.ascii { ">" } else { "▸" };
+        rows.push(detail(&format!("{arrow} {} threads", nodes.len())));
     } else {
         for (path, node) in nodes {
-            let (mark, style) = node.state.mark(model.spin);
-            let branch = tasks::branch(&path);
-            let room = inner.saturating_sub(text_width(&branch) + 2);
+            let (mark, style) = node.state.symbol(model);
+            let branch = tasks::branch(&path, model.look.ascii);
+            let room = width.saturating_sub(text_width(&branch) + 4);
             rows.push(Row {
-                line: side(vec![
-                    Span::styled(branch, dim()),
+                line: Line::from(vec![
+                    Span::styled(format!("  {branch}"), dim()),
                     Span::styled(format!("{mark} "), style),
                     Span::raw(clip(&node.title, room)),
                 ]),
@@ -245,16 +243,6 @@ fn card_rows(
             });
         }
     }
-    rows.push(plain(Line::styled(
-        format!(
-            "{}{}{}",
-            set.bottom_left,
-            set.horizontal_bottom
-                .repeat(usize::from(width.saturating_sub(2))),
-            set.bottom_right
-        ),
-        edge_style,
-    )));
 }
 
 /// The first row the pane shows, so the selection stays in view.
@@ -263,39 +251,42 @@ pub fn first_row(span: (usize, usize), height: u16) -> usize {
     (span.1 + 1).saturating_sub(height).min(span.0)
 }
 
-pub fn block(model: &Model, data: &Data) -> Block<'static> {
-    let has_focus = focused(model) == Some(Focus::Side);
-    let mut title = vec![];
-    if has_focus && model.panes {
-        title.push(Span::styled(Badge::Pane.label(), Badge::Pane.style()));
+fn block(model: &Model, data: &Data, width: u16) -> Block<'static> {
+    let active = focused(model) == Some(Focus::Side);
+    let mut title = Vec::new();
+    let label = " Tasks ";
+    let room = width.saturating_sub(text_width(label));
+    if active
+        && model.panes
+        && let Some(badge) = Badge::Pane.fit(room)
+    {
+        title.push(badge);
     }
-    let title_style = if has_focus {
-        theme::accent().add_modifier(Modifier::BOLD)
-    } else {
-        bold()
-    };
-    title.push(Span::styled(" Tasks ", title_style));
-    let mut block = crate::view::panel(model.look, crate::view::is_wide(model))
-        .border_style(edge(model, has_focus))
-        .title_top(Line::from(title));
+    let remaining = room.saturating_sub(title.first().map_or(0, |s| text_width(&s.content)));
+    title.push(Span::styled(
+        label,
+        if active { theme::chosen() } else { bold() },
+    ));
     let total = choices(model, data);
-    if has_focus && total > 0 {
-        let at = model.side_selected.min(total - 1) + 1;
-        block = block.title_bottom(
-            Line::styled(format!(" {at} of {total} "), theme::accent()).right_aligned(),
-        );
+    if active && total > 0 {
+        let count = format!(" {} of {total} ", model.side_selected.min(total - 1) + 1);
+        if text_width(&count) <= remaining {
+            title.push(Span::styled(count, theme::accent()));
+        }
     }
-    block
+    Block::new()
+        .title_top(Line::from(title))
+        .padding(Padding::horizontal(1))
 }
 
 /// Where the pane's rows are drawn inside `area`.
 pub fn inner(model: &Model, data: &Data, area: Rect) -> Rect {
-    block(model, data).inner(area)
+    block(model, data, area.width).inner(area)
 }
 
 pub fn draw(frame: &mut Frame, model: &Model, data: &Data, area: Rect) {
     frame.render_widget(Clear, area);
-    frame.render_widget(block(model, data), area);
+    frame.render_widget(block(model, data, area.width), area);
     let inner = inner(model, data, area);
     let (rows, span) = rows(model, data, inner.width);
     let first = first_row(span, inner.height);
@@ -319,8 +310,8 @@ pub fn menu(model: &Model, card: &Card, width: u16) -> Vec<(Line<'static>, MenuP
         ),
     ];
     for (path, node) in card.nodes() {
-        let (mark, style) = node.state.mark(model.spin);
-        let branch = tasks::branch(&path);
+        let (mark, style) = node.state.symbol(model);
+        let branch = tasks::branch(&path, model.look.ascii);
         let room = width.saturating_sub(text_width(&branch) + 6);
         rows.push((
             Line::from(vec![
@@ -346,7 +337,7 @@ pub fn draw_menu(
     let Some(card) = tasks::card(model, data, card) else {
         return;
     };
-    let (mark, mark_style) = card.state.mark(model.spin);
+    let (mark, mark_style) = card.state.symbol(model);
     frame.render_widget(
         pane(model.look)
             .border_style(theme::focused_border())

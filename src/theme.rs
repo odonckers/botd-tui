@@ -2,51 +2,61 @@
 //! the terminal's sixteen named colors, so the user's terminal theme
 //! decides how each looks, light or dark.
 
-use crate::config::{Border, Panes};
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::symbols::border;
 
-/// How the panes look, from `[tui]` and the environment.
+/// Terminal capabilities, independent of the layout.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Look {
-    pub border: Border,
-    pub panes: Panes,
-    /// Colors are drawn. Off when `NO_COLOR` is set: text attributes stay.
+    pub ascii: bool,
     pub color: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
         Self {
-            border: Border::Rounded,
-            panes: Panes::Boxed,
+            ascii: false,
             color: true,
         }
     }
 }
 
 impl Look {
-    /// `border` and `panes` from the configuration, with color unless
-    /// `NO_COLOR` is set to anything but the empty string, as no-color.org
-    /// asks.
-    pub fn from_env(border: Border, panes: Panes) -> Self {
-        Self {
-            border,
-            panes,
-            color: std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty()),
+    pub fn from_env() -> Self {
+        let color = std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty());
+        let locale = ["LC_ALL", "LC_CTYPE", "LANG"]
+            .into_iter()
+            .filter_map(|k| std::env::var(k).ok())
+            .find(|v| !v.is_empty());
+        let ascii = !color
+            || matches!(std::env::var("TERM").as_deref(), Ok("dumb" | "cons25"))
+            || matches!(locale.as_deref(), Some("C" | "POSIX"));
+        Self { ascii, color }
+    }
+
+    pub fn input(self) -> Style {
+        if self.color {
+            Style::new().bg(Color::Black).fg(Color::White)
+        } else {
+            Style::new()
         }
     }
 
-    /// The line set for pane borders. `none` draws spaces, so every style
-    /// lays out the same and titles still sit on each pane's top edge.
     pub const fn border_set(self) -> border::Set<'static> {
-        match self.border {
-            Border::Rounded => border::ROUNDED,
-            Border::Plain => border::PLAIN,
-            Border::Thick => border::THICK,
-            Border::Double => border::DOUBLE,
-            Border::None => border::EMPTY,
+        if self.ascii {
+            border::Set {
+                top_left: "+",
+                top_right: "+",
+                bottom_left: "+",
+                bottom_right: "+",
+                vertical_left: "|",
+                vertical_right: "|",
+                horizontal_top: "-",
+                horizontal_bottom: "-",
+            }
+        } else {
+            border::PLAIN
         }
     }
 }
@@ -149,6 +159,12 @@ impl Badge {
             Self::Pending => " PENDING ",
             Self::Pane => " ^X PANES ",
         }
+    }
+
+    pub fn fit(self, width: u16) -> Option<ratatui::text::Span<'static>> {
+        let label = self.label();
+        (crate::view::text_width(label) <= width)
+            .then(|| ratatui::text::Span::styled(label, self.style()))
     }
 
     pub fn style(self) -> Style {

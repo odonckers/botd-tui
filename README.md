@@ -1,6 +1,6 @@
 # botui
 
-`botui` is the terminal client for [botd](https://github.com/odonckers/botd). Follow one conversation, switch sessions with the picker and answer pending requests without leaving the terminal.
+`botui` is the terminal client for [botd](https://github.com/odonckers/botd). Follow one conversation, switch sessions with the Command Center and answer pending requests without leaving the terminal.
 
 ## Try it from source
 
@@ -15,7 +15,7 @@ cargo run --locked --bin botui -- --help
 ## Use
 
 ```sh
-botui                     # the default bot, or the picker when there is none
+botui                     # the default bot, or the Command Center when there is none
 botui attach chief        # a bot's standing thread
 botui attach --session 019ac42e  # replace with a session ID or unique prefix
 botui --host nas          # a daemon from botd's [hosts]
@@ -28,9 +28,27 @@ This checkout pins [botd-client](https://github.com/odonckers/botd/tree/main/cra
 
 `botui` starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
 
+## Conversation
+
+At 128 columns the Command Center stays on the left. Press `p` in the transcript or `Ctrl+X p` while writing. Type to search, switch grouping with Ctrl+G, cycle filters with Tab, select with arrows and Enter or tap a row. Escape returns to your draft. Counts cover unarchived sessions on this host. Needs you counts open decisions by session, Working counts running sessions, and `?` or `+` indicates missing or partial information.
+
+Tasks appear in a list on the right at 80 columns. The composer uses the terminal’s black and white palette entries and drops its extra padding on short screens. Use `t` or `Ctrl+X t` to toggle them, or `Ctrl+X l` to focus them at any width. Prompt times are UTC creation times from UUIDv7 item IDs. Other IDs show `--:--`. Replies have no separate timestamp. Small screens stack the byline above the message.
+
+Legacy `[tui]` keys `border` and `panes` are accepted and ignored. No file is rewritten. Set `NO_COLOR=1` for monochrome output and ASCII dividers.
+
+## Commands
+
+Press Ctrl+X for the focused pane’s shortcuts. Use a listed key or tap a row. Escape or an unbound key dismisses the menu. Existing directional keys still move focus. Ctrl+X Home and Ctrl+X End jump to the first and last rows of a conversation or Tasks. In a conversation, Ctrl+X o inspects omitted output and Ctrl+X Ctrl+O toggles available output.
+
+Type `/` in an empty composer. Search by action, alias or description, move with Up and Down, choose with Enter or cancel with Escape. Use Ctrl+V to keep a literal slash or command as text. Paths with a second slash, ordinary prose, pasted text and URLs remain messages. Press `P` from a conversation for commands without disturbing a draft.
+
+- `/local:help` (also `/keys`), `/sessions`, `/tasks`, `/contacts`, scrolling, focus, output and quit use existing client actions. `/keys:` includes context-specific bindings. **Key only** entries explain where to use them, including Vim edits.
+- `/daemon:interrupt` (also `/stop`) needs a live operator turn and a second Enter. Sending a message, starting a session, answering a decision and fetching omitted output stay in their existing composer, request or item controls. Search for their keys there with `/daemon:`.
+- `/tools:` offers configured local viewers where available. Confirm before launch. The pinned protocol has no negotiated harness command catalog. No shell or management commands are inferred from provider names.
+
 ## Contacts
 
-Press `c` from a conversation or `Ctrl+B` from the sessions picker. Type to filter the active daemon's public directory. Choose a row with the arrows. **Enter** or a tap opens it for reading. **Tab** opens it ready to type, including for an exact address. Wait for `INSERT` before typing. An open request keeps the focus on the conversation. Only operators get the write shortcut. `Ctrl+B` returns to sessions. Reopening contacts refreshes the list. Cached rows are labeled while it updates. A disconnect clears them and closes any conversation opened through the directory.
+Press `c` from a conversation or `Ctrl+B` from the Command Center. Type to filter the active daemon's public directory. Choose a row with the arrows. **Enter** or a tap opens it for reading. **Tab** opens it ready to type, including for an exact address. Wait for `INSERT` before typing. An open request keeps the focus on the conversation. Only operators get the write shortcut. `Ctrl+B` returns to sessions. Reopening contacts refreshes the list. Cached rows are labeled while it updates. A disconnect clears them and closes any conversation opened through the directory.
 
 For a private bot, type the complete `bot@server` address and press Enter. The server name comes from the authenticated connection. For example, the configuration alias `nas` can connect to a daemon named `home`. The selected host stays fixed. To reach another configured host, start `botui --host NAME`. Inactive aliases stay disconnected.
 
@@ -55,8 +73,6 @@ botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` 
 legacy_autostart = false  # true only for the split v0.2.0 release
 avatars = "still"   # "still", "animate" or "text"
 rex = "auto"        # "auto" uses Rex when REX_BLOCK is set; "off" never does
-border = "rounded"  # "rounded", "plain", "thick", "double" or "none"
-panes = "boxed"     # "boxed", "relaxed" (a space around each box) or "compact"
 
 [tools]             # run in the folder of the thread on screen; unset means no action
 diff = "git diff {base} | ydiff -s"
@@ -96,7 +112,9 @@ python3 tests/cold_start.py target/debug/botui /path/to/current/botd
 python3 tests/cold_start.py target/debug/botui /path/to/v0.2.0/botd --legacy
 ```
 
-Each run uses a temporary home and XDG directories, opens the sessions picker twice, checks for one launch and stops its own daemon.
+Each run uses a temporary home and XDG directories, opens the Command Center twice, checks for one launch and stops its own daemon.
+
+For checks inside an existing Rex terminal, see [Rex pane acceptance](tests/rex-acceptance.md).
 
 ## License
 

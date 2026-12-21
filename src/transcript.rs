@@ -127,13 +127,62 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 
 /// Lines out, each with a prefix on its first line and an indent after.
 pub struct Out {
+    speakers: Vec<(usize, String, String, Style)>,
     pub omitted: Vec<(std::ops::Range<usize>, ItemId)>,
     expanded: bool,
+    ascii: bool,
     width: usize,
     pub lines: Vec<Line<'static>>,
 }
 
 impl Out {
+    fn message(&mut self, actor: &str, time: String, text: &str, style: Style) {
+        self.blank();
+        self.speakers
+            .push((self.lines.len(), time, actor.to_owned(), style));
+        self.text("", text, Style::new());
+    }
+
+    // Add the gutter after wrapping. Tools and continuation lines share
+    // the body column. On a phone the byline takes a separate row.
+    fn align(&mut self, gutter: usize, rule: &str) {
+        let mut speakers = std::mem::take(&mut self.speakers).into_iter().peekable();
+        let mut extra = Vec::new();
+        let mut lines = Vec::new();
+        for (n, mut line) in std::mem::take(&mut self.lines).into_iter().enumerate() {
+            let mut prefix = Vec::new();
+            if let Some((_, time, actor, style)) = speakers.next_if(|(i, ..)| *i == n) {
+                let width = usize::from(crate::view::text_width(&actor));
+                if gutter > 0 || (!time.is_empty() && width + 6 <= self.width) {
+                    prefix.push(Span::styled(format!("{time:5} "), dim()));
+                }
+                if gutter > 0 {
+                    prefix.push(Span::raw(" ".repeat(gutter.saturating_sub(9 + width))));
+                }
+                if width <= self.width || gutter > 0 {
+                    prefix.push(Span::styled(actor, style.add_modifier(Modifier::BOLD)));
+                }
+                if gutter == 0 {
+                    extra.push(n);
+                    lines.push(Line::from(std::mem::take(&mut prefix)));
+                }
+            } else if gutter > 0 {
+                prefix.push(Span::raw(" ".repeat(gutter - 3)));
+            }
+            if gutter > 0 {
+                prefix.push(Span::styled(format!(" {rule} "), dim()));
+                prefix.append(&mut line.spans);
+                line.spans = prefix;
+            }
+            lines.push(line);
+        }
+        for (range, _) in &mut self.omitted {
+            range.start += extra.partition_point(|i| *i < range.start);
+            range.end += extra.partition_point(|i| *i < range.end);
+        }
+        self.lines = lines;
+    }
+
     fn omitted(&mut self, id: ItemId) {
         let start = self.lines.len();
         self.text("  ⎿ ", "output omitted", dim());
@@ -297,12 +346,31 @@ pub fn has_output(mirror: &ThreadMirror) -> bool {
         })
 }
 
+// The wire does not timestamp individual replies. botui mints v7 IDs
+// for prompts. Their creation time survives replay. Derived IDs have no clock.
+fn clock(item: ItemId) -> String {
+    let id = item.as_uuid();
+    if id.get_version_num() != 7 || id.get_variant() != uuid::Variant::RFC4122 {
+        return "--:--".into();
+    }
+    let minutes = (id.as_u128() >> 80) / 60_000;
+    format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
+}
+
 /// The conversation of `mirror`, wrapped to `width`.
-pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool) -> Out {
+pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool, bot: &str, rule: &str) -> Out {
+    let byline = crate::view::text_width(bot).saturating_add(9);
+    let gutter = if width >= 44 && byline <= width.saturating_sub(28) {
+        usize::from((width / 4).clamp(14, 21).max(byline))
+    } else {
+        0
+    };
     let mut out = Out {
+        speakers: Vec::new(),
         omitted: Vec::new(),
         expanded,
-        width: usize::from(width).max(8),
+        ascii: rule == "|",
+        width: usize::from(width).saturating_sub(gutter).max(8),
         lines: Vec::new(),
     };
     let Some(thread) = mirror.stream.thread() else {
@@ -339,26 +407,17 @@ pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool) -> Out {
                 thread_tree(&mut out, &turn_items[at..at + run]);
                 at += run;
             } else {
-                item_lines(&mut out, mirror, turn_items[at]);
+                item_lines(
+                    &mut out,
+                    mirror,
+                    turn_items[at],
+                    bot,
+                    turn.carries().is_some(),
+                );
                 at += 1;
             }
         }
-        for streaming in mirror
-            .streaming
-            .iter()
-            .filter(|s| s.turn == turn.id() && thread.item(s.item).is_none())
-        {
-            out.blank();
-            match streaming.channel {
-                DeltaChannel::AssistantText => out.text("", &streaming.text, Style::new()),
-                DeltaChannel::Reasoning => {
-                    out.clipped("  ", &streaming.text, REASONING_LINES, true);
-                }
-                DeltaChannel::CommandOutput => {
-                    out.output(&streaming.text, true);
-                }
-            }
-        }
+        live_items(&mut out, mirror, thread, turn.id(), bot);
         for request in requests.get(&turn.id()).into_iter().flatten() {
             request_lines(&mut out, request, answered_by_keys == Some(request.id()));
         }
@@ -391,10 +450,37 @@ pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool) -> Out {
             TurnPhase::WaitingOnUser | TurnPhase::Completed | TurnPhase::Cancelled => {}
         }
     }
+    out.align(gutter, rule);
     out
 }
 
-fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
+fn live_items(
+    out: &mut Out,
+    mirror: &ThreadMirror,
+    thread: &Thread,
+    turn: botd_client::domain::TurnId,
+    bot: &str,
+) {
+    for streaming in mirror
+        .streaming
+        .iter()
+        .filter(|s| s.turn == turn && thread.item(s.item).is_none())
+    {
+        out.blank();
+        match streaming.channel {
+            DeltaChannel::AssistantText => {
+                out.message(bot, String::new(), &streaming.text, Style::new());
+            }
+            DeltaChannel::Reasoning => {
+                out.clipped("  ", &streaming.text, REASONING_LINES, true);
+            }
+            DeltaChannel::CommandOutput => {
+                out.output(&streaming.text, true);
+            }
+        }
+    }
+}
+fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item, bot: &str, inbox: bool) {
     let streamed = |channel| {
         mirror
             .streaming
@@ -405,13 +491,16 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
     let status = item.status();
     match item.content() {
         ItemContent::UserMessage(message) => {
-            out.blank();
-            out.text_styled("› ", theme::user(), &message.text, bold());
+            out.message(
+                if inbox { "inbox" } else { "user" },
+                clock(item.id()),
+                &message.text,
+                theme::user(),
+            );
         }
         ItemContent::Harness(content) => match content {
             HarnessContent::AssistantMessage { text } => {
-                out.blank();
-                out.text("", text, Style::new());
+                out.message(bot, String::new(), text, Style::new());
             }
             HarnessContent::Reasoning { text } => {
                 out.blank();
@@ -511,7 +600,9 @@ fn thread_tree(out: &mut Out, items: &[&Item]) {
     out.text_styled("⑂ ", theme::tool(), &heading, theme::tool());
     for (n, (item, reach, title)) in reached.iter().enumerate() {
         let (branch, under) = if n == last {
-            ("└ ", "  ")
+            (if out.ascii { "+ " } else { "└ " }, "  ")
+        } else if out.ascii {
+            ("+ ", "| ")
         } else {
             ("├ ", "│ ")
         };
