@@ -401,6 +401,117 @@ fn a_message_sent_in_a_session_goes_to_its_thread() {
 }
 
 #[test]
+fn a_file_preview_keeps_case_and_waits_for_completion() {
+    for width in [40, 110] {
+        let mut ui = Ui::new(width, 30);
+        let mut events = running("edit");
+        let item = ItemId::from_u128(3);
+        events.push(ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item,
+            content: HarnessContent::FileChange {
+                files: vec![botd_client::domain::FileChange {
+                    path: "CaseFile.rs".into(),
+                    change: botd_client::domain::FileChangeKind::Modify,
+                }],
+            },
+            outcome: None,
+        });
+        events.push(ThreadEvent::RequestOpened {
+            turn: TURN,
+            request: REQUEST,
+            details: RequestDetails::Approval {
+                action: ApprovalAction::FileChange,
+                summary: "edit CaseFile.rs\n@@\n- BeforeABC\n+ AfterXYZ".into(),
+                options: vec![option("allow", "Allow"), option("deny", "Deny")],
+            },
+        });
+        ui.with_session(&events);
+        ui.keys("<down><enter>");
+        for line in [
+            "Proposed edit",
+            "Allow this file change?",
+            "CaseFile.rs",
+            "- BeforeABC",
+            "+ AfterXYZ",
+        ] {
+            assert!(ui.shows(line), "missing {line}: {}", ui.screen());
+        }
+        assert!(!ui.shows("edited CaseFile.rs"));
+        for (line, color) in [("- BeforeABC", Color::Red), ("+ AfterXYZ", Color::Green)] {
+            let cell = ui.find(line).unwrap();
+            assert_eq!(ui.terminal().backend().buffer()[cell].fg, color);
+        }
+        ui.keys("21");
+        assert_eq!(ui.effects.len(), 1);
+        assert!(ui.shows("Submitting answer"));
+        assert!(ui.shows("+ AfterXYZ"));
+        events.push(ThreadEvent::RequestResolved {
+            turn: TURN,
+            request: REQUEST,
+            resolution: botd_client::domain::RequestResolution::Answered {
+                answer: RequestAnswer::Choose {
+                    option: "deny".into(),
+                },
+            },
+        });
+        events.push(ThreadEvent::ItemClosed {
+            turn: TURN,
+            item,
+            outcome: ItemOutcome {
+                status: ClosedStatus::Failed,
+                result: None,
+            },
+        });
+        ui.set_thread(&events, vec![]);
+        assert!(ui.shows("answered: Deny"), "{}", ui.screen());
+        assert!(ui.shows("Edit failed: CaseFile.rs"), "{}", ui.screen());
+        assert!(!ui.shows("edited CaseFile.rs"));
+    }
+}
+
+#[test]
+fn a_failed_retry_does_not_replace_a_completed_file_change() {
+    use botd_client::domain::{FileChange, FileChangeKind};
+    let mut ui = Ui::new(110, 36);
+    let mut events = running("change files");
+    for (id, change, status) in [
+        (3, FileChangeKind::Add, ClosedStatus::Completed),
+        (4, FileChangeKind::Modify, ClosedStatus::Failed),
+        (5, FileChangeKind::Delete, ClosedStatus::Interrupted),
+    ] {
+        events.push(ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item: ItemId::from_u128(id),
+            content: HarnessContent::FileChange {
+                files: vec![FileChange {
+                    path: "CaseFile.rs".into(),
+                    change,
+                }],
+            },
+            outcome: Some(ItemOutcome {
+                status,
+                result: None,
+            }),
+        });
+    }
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    for line in [
+        "added CaseFile.rs",
+        "Edit failed: CaseFile.rs",
+        "Delete interrupted: CaseFile.rs",
+    ] {
+        assert!(ui.shows(line), "{}", ui.screen());
+    }
+    ui.keys("<c-x>ld");
+    assert!(ui.shows("A CaseFile.rs"), "{}", ui.screen());
+    assert!(!ui.shows("D CaseFile.rs"));
+    assert!(ui.shows("Edit failed: CaseFile.rs"));
+    assert!(ui.shows("Delete interrupted: CaseFile.rs"));
+}
+
+#[test]
 fn a_permission_prompt_is_answered_in_place_by_key_or_tap() {
     let mut ui = Ui::new(120, 30);
     ui.with_session(&running("list files"));
