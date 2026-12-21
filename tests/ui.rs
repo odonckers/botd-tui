@@ -1480,6 +1480,31 @@ fn shell_thread(title: &str) -> ThreadSummary {
 }
 
 #[test]
+fn bot_badges_keep_the_label_and_pending_mark_on_phone_and_desktop() {
+    for width in [38, 120] {
+        let mut ui = Ui::new(width, 24);
+        with_bot_tasks(&mut ui);
+        ui.shell.mirror.as_mut().unwrap().shell.threads[0].open_decisions = 1;
+        let fixture = cfg!(all(debug_assertions, botui_contact_fixture));
+        assert!(
+            ui.shows(if fixture { "! CH chief" } else { "! chief" }),
+            "{}",
+            ui.screen()
+        );
+        if fixture {
+            ui.keys("<c-b>");
+            assert!(ui.shows("CH chief@botd"));
+            ui.keys("<c-b>");
+        }
+        ui.tap_text("chief");
+        assert_eq!(ui.shows("CH chief"), fixture, "{}", ui.screen());
+        ui.send(Event::Resize(19, 18));
+        assert!(ui.shows("chief"), "{}", ui.screen());
+        assert!(!ui.shows("CH chief"));
+    }
+}
+
+#[test]
 fn a_bot_shows_its_tasks_with_their_workers_and_subtasks() {
     let mut ui = Ui::new(120, 30);
     with_bot_tasks(&mut ui);

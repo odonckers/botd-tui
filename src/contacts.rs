@@ -22,6 +22,8 @@ pub(crate) struct Entry {
     pub id: BotId,
     pub name: String,
     pub standing_thread: Option<ThreadId>,
+    #[serde(default)]
+    pub avatar: Option<String>,
 }
 
 #[cfg(any(test, all(debug_assertions, botui_contact_fixture)))]
@@ -39,6 +41,10 @@ pub(crate) mod fixture {
         pub case: String,
         pub request: serde_json::Value,
         pub response: Response,
+        #[cfg(test)]
+        pub reduced_motion: bool,
+        #[cfg(test)]
+        pub expected_without_poster: String,
     }
 
     pub fn cases() -> &'static [Example] {
@@ -120,6 +126,14 @@ fn active<'a>(model: &'a Model, data: &'a Data) -> HostView<'a> {
         },
         directory: shell,
     }
+}
+
+/// Only entries from this live directory may decorate a standing thread.
+pub(crate) fn visible(model: &Model, data: &Data) -> Vec<Entry> {
+    active(model, data)
+        .directory
+        .map(|(_, entries)| entries)
+        .unwrap_or_default()
 }
 
 pub(crate) fn clean(name: &str) -> String {

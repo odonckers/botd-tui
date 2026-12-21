@@ -7,6 +7,7 @@
 //! keeps exactly the thread on screen subscribed.
 
 mod action;
+mod avatar;
 pub mod cli;
 pub mod config;
 mod contacts;

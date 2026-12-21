@@ -1,5 +1,7 @@
 //! The runtime: the terminal, the event loop and the effects.
 
+mod portraits;
+
 use std::fmt::Write as _;
 use std::io::{self, Stdout};
 use std::path::{Path, PathBuf};
@@ -85,6 +87,7 @@ pub async fn run_named(
     known_hosts: Vec<String>,
 ) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
+    let mut pictures = portraits::Pictures::detect(setup.look.color);
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
     forward_notices(&client, setup.notices.clone(), events.clone());
@@ -125,13 +128,7 @@ pub async fn run_named(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
-            if let Some(folder) = crate::tools::folder(&model, &data) {
-                let found = look_at(&folder);
-                model.folders.insert(folder, found);
-            }
-            terminal
-                .0
-                .draw(|frame| crate::view::render(frame, &model, &data))?;
+            terminal.draw(&mut model, &data, &mut pictures, presence.focused)?;
             terminal_link.sync(crate::rex::wanted(&model, &data));
             crate::view::animating(&model, &data)
         };
@@ -145,16 +142,21 @@ pub async fn run_named(
                 }
             } => changed.ok().map(|()| Event::Changed),
             changed = status.changed() => changed.ok().map(|()| Event::Changed),
+            () = pictures.next_frame() => continue,
             _ = spin.tick(), if spinning => Some(Event::Tick),
             _ = hangup.recv() => None,
             _ = terminate.recv() => None,
         };
         let Some(event) = event else { break };
+        let latest = status.borrow().clone();
+        if matches!(event, Event::Resize(..)) || latest != connection {
+            pictures.invalidate();
+        }
+        connection = latest;
         if let Event::Notified(notice) = &event {
             show(&setup.notices, notice);
         }
         let input = presence.hears(&event);
-        connection = status.borrow().clone();
         let (effects, projects) = {
             let shell_view = shell.view();
             let thread_view = followed.as_ref().map(|(_, s)| s.view());
@@ -545,6 +547,25 @@ async fn hand_over(terminal: &mut Screen, launch: Launch) -> Result<(), String> 
 struct Screen(Terminal<CrosstermBackend<Stdout>>);
 
 impl Screen {
+    fn draw(
+        &mut self,
+        model: &mut Model,
+        data: &Data,
+        pictures: &mut portraits::Pictures,
+        focused: bool,
+    ) -> io::Result<()> {
+        if let Some(folder) = crate::tools::folder(model, data) {
+            let found = look_at(&folder);
+            model.folders.insert(folder, found);
+        }
+        let mut slot = None;
+        self.0.draw(|frame| {
+            slot = crate::view::paint(frame, model, data, pictures.enabled);
+        })?;
+        pictures.sync(slot, focused);
+        Ok(())
+    }
+
     fn enter() -> io::Result<Self> {
         let previous = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
@@ -598,6 +619,7 @@ impl Drop for Screen {
 }
 
 fn restore() {
+    portraits::clear();
     if STATUS_SET.swap(false, Ordering::SeqCst) {
         write_out("\x1b]7501;state=clear\x1b\\");
     }
