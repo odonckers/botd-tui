@@ -96,6 +96,8 @@ pub struct Picker {
     pub selected: usize,
     /// What the picker lists.
     pub list: List,
+    pub filter: crate::center::Filter,
+    pub by_state: bool,
 }
 
 /// A composer's text and cursor, a byte offset on a char boundary, with
@@ -175,6 +177,8 @@ pub struct Model {
     /// The pane prefix was pressed: the next key is looked up among the
     /// pane keys.
     pub panes: bool,
+    pub(crate) command_scope: Option<crate::commands::Scope>,
+    pub(crate) slash: Option<crate::commands::Slash>,
     pub register: Register,
     pub look: Look,
     /// The commands `[tools]` names.
@@ -186,6 +190,9 @@ pub struct Model {
     /// Names from botd's hosts, without any route or credential data.
     pub known_hosts: Vec<String>,
     pub(crate) directory: crate::contacts::Directory,
+    pub(crate) center_targets: Option<crate::center::Targets>,
+    /// Last highlighted destination, scoped to its authenticated connection.
+    pub(crate) seen_session: Option<(Status, crate::view::Pick)>,
     pub(crate) seen_contacts: Vec<Option<crate::contacts::Target>>,
     /// What the runtime found at each thread folder it looked at.
     pub folders: HashMap<String, Folder>,
@@ -224,6 +231,8 @@ impl Model {
             drafts: HashMap::new(),
             vim: Vim::default(),
             panes: false,
+            slash: None,
+            command_scope: None,
             register: Register::default(),
             look: Look::default(),
             tools: Tools::default(),
@@ -232,6 +241,8 @@ impl Model {
             host_name: None,
             known_hosts: Vec::new(),
             directory: crate::contacts::Directory::default(),
+            center_targets: None,
+            seen_session: None,
             seen_contacts: Vec::new(),
             size,
             seen_request: None,
@@ -355,6 +366,17 @@ pub struct Data<'a> {
 impl<'a> Data<'a> {
     pub fn shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
         self.shell.mirror.as_ref().map(|m| &m.shell)
+    }
+
+    /// Management and navigation actions must not use a cached snapshot.
+    pub(crate) fn live_shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
+        if self.shell.sync == botd_client::SyncState::Live
+            && matches!(self.status, Status::Connected { .. })
+        {
+            self.shell()
+        } else {
+            None
+        }
     }
 
     /// The thread's mirror, if it is the one on screen.

@@ -93,6 +93,9 @@ impl Ui {
                     "esc" => KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE),
                     "tab" => KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE),
                     "bs" => KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE),
+                    "home" => KeyEvent::new(KeyCode::Home, KeyModifiers::NONE),
+                    "end" => KeyEvent::new(KeyCode::End, KeyModifiers::NONE),
+                    "up" => KeyEvent::new(KeyCode::Up, KeyModifiers::NONE),
                     "down" => KeyEvent::new(KeyCode::Down, KeyModifiers::NONE),
                     "s-enter" => KeyEvent::new(KeyCode::Enter, KeyModifiers::SHIFT),
                     "a-enter" => KeyEvent::new(KeyCode::Enter, KeyModifiers::ALT),
@@ -364,7 +367,7 @@ fn a_session_starts_from_the_picker_and_streams_its_reply() {
             text: "hel".to_owned(),
         }],
     );
-    assert!(ui.shows("› say hi"), "{}", ui.screen());
+    assert!(ui.shows("user │ say hi"), "{}", ui.screen());
     assert!(ui.shows("hel"), "{}", ui.screen());
     assert!(ui.shows("working…"), "{}", ui.screen());
     assert!(
@@ -494,7 +497,7 @@ fn vim_motions_scroll_the_conversation() {
     assert!(!ui.shows("line 40"), "{}", ui.screen());
     assert!(ui.shows("line 35"), "{}", ui.screen());
     ui.keys("gg");
-    assert!(ui.shows("› count"), "{}", ui.screen());
+    assert!(ui.shows("user │ count"), "{}", ui.screen());
     ui.keys("G");
     assert!(ui.shows("line 40"), "{}", ui.screen());
 }
@@ -899,8 +902,8 @@ fn the_pane_prefix_moves_focus_by_direction() {
         ui.screen()
     );
     assert!(
-        ui.shows("l right"),
-        "the bar lists the pane keys:\n{}",
+        ui.shows("Focus Tasks") && ui.shows("This pane"),
+        "the menu lists the pane keys:\n{}",
         ui.screen()
     );
     ui.keys("l");
@@ -942,51 +945,16 @@ fn the_focused_pane_is_drawn_in_the_accent_color() {
     ui.keys("<down><enter>");
     let corner = |ui: &Ui, x: u16, y: u16| ui.terminal().backend().buffer()[(x, y)].fg;
     assert_eq!(corner(&ui, 0, 0), Color::Cyan, "the conversation has focus");
-    let composer_top = ui.find("press i to write").unwrap().1 - 1;
-    assert_ne!(corner(&ui, 0, composer_top), Color::Cyan);
+    let prompt_row = ui.find("press i to write").unwrap().1;
+    assert_ne!(corner(&ui, 1, prompt_row), Color::Cyan);
     ui.keys("i");
     assert_eq!(corner(&ui, 0, 0), Color::DarkGray);
     assert_eq!(
-        corner(&ui, 0, composer_top),
+        corner(&ui, 1, prompt_row),
         Color::Cyan,
         "the composer has focus"
     );
     assert!(ui.shows("INSERT"));
-}
-
-#[test]
-fn the_border_style_comes_from_the_look() {
-    use botd_tui::config::Border;
-    for (border, corner) in [
-        (Border::Rounded, "╭"),
-        (Border::Plain, "┌"),
-        (Border::Thick, "┏"),
-        (Border::Double, "╔"),
-        (Border::None, " "),
-    ] {
-        let mut ui = Ui::new(80, 20);
-        ui.model.look.border = border;
-        ui.with_session(&running("list files"));
-        ui.keys("<down><enter>");
-        assert_eq!(
-            ui.rows()[0].chars().next().unwrap().to_string(),
-            corner,
-            "{border:?}"
-        );
-        assert!(
-            ui.shows("say hi"),
-            "the title stays on the edge:\n{}",
-            ui.screen()
-        );
-        if border == Border::None {
-            let lines = ["─", "│", "╭", "┌"];
-            assert!(
-                !lines.iter().any(|l| ui.shows(l)),
-                "no lines:\n{}",
-                ui.screen()
-            );
-        }
-    }
 }
 
 #[test]
@@ -1071,7 +1039,7 @@ fn with_agents(ui: &mut Ui) {
 }
 
 #[test]
-fn the_task_pane_shows_a_card_with_its_thread_tree() {
+fn the_task_pane_lists_a_task_with_its_thread_tree() {
     let mut ui = Ui::new(110, 24);
     with_agents(&mut ui);
     ui.keys("<down><enter>");
@@ -1127,13 +1095,13 @@ fn a_tap_on_a_thread_in_the_tree_opens_it() {
     let mut ui = Ui::new(110, 24);
     with_agents(&mut ui);
     ui.keys("<down><enter>");
-    ui.tap_text("Review the form");
+    ui.tap_text("└ ⠋ Review the form");
     assert!(ui.shows("Find out: Review the form"), "{}", ui.screen());
     ui.keys("<esc>");
     ui.tap_text("say hi");
     assert!(
         ui.shows("d Details"),
-        "a tap on a card opens its menu: {}",
+        "a tap on a task opens its menu: {}",
         ui.screen()
     );
 }
@@ -1157,50 +1125,10 @@ fn the_options_bar_draws_keys_without_a_background() {
 }
 
 #[test]
-fn relaxed_spaces_the_panes_and_compact_draws_one_line_between_them() {
-    use botd_tui::config::{Border, Panes};
-    let mut ui = Ui::new(100, 24);
-    ui.with_session(&running("say hi"));
-    ui.keys("<down><enter>");
-    ui.model.look = botd_tui::Look {
-        border: Border::Plain,
-        panes: Panes::Relaxed,
-        color: true,
-    };
-    let rows = ui.rows();
-    assert!(
-        rows[0].trim().is_empty(),
-        "a blank row above the panes: {}",
-        ui.screen()
-    );
-    assert!(rows[1].starts_with(" ┌"), "{}", ui.screen());
-    ui.model.look.panes = Panes::Compact;
-    let rows = ui.rows();
-    assert!(rows[0].starts_with(" say hi · demo ──"), "{}", ui.screen());
-    let divider = rows.iter().position(|r| r.contains("› press i")).unwrap() - 1;
-    assert!(
-        rows[divider].starts_with("────"),
-        "one line above the composer: {}",
-        ui.screen()
-    );
-    assert!(
-        rows[1].contains(" │ Decisions"),
-        "one line left of the tasks: {}",
-        ui.screen()
-    );
-}
-
-#[test]
 fn review_findings_on_the_task_pane() {
-    use botd_tui::config::{Border, Panes};
     use botd_tui::{Overlay, Target};
     // A compact tap lands on the row drawn, focused or not.
     let mut ui = Ui::new(110, 10);
-    ui.model.look = botd_tui::Look {
-        border: Border::Rounded,
-        panes: Panes::Compact,
-        color: true,
-    };
     with_agents(&mut ui);
     ui.keys("<down><enter>");
     ui.tap_text("Map the auth code");
@@ -1214,7 +1142,7 @@ fn review_findings_on_the_task_pane() {
     let mut ui = Ui::new(110, 6);
     with_agents(&mut ui);
     ui.keys("<down><enter>");
-    ui.tap(105, 4);
+    ui.tap(76, 4);
     assert_eq!(ui.model.overlay, None, "{}", ui.screen());
 
     // A decision arriving leaves the selection on its task.
@@ -2241,4 +2169,478 @@ fn a_command_in_another_thread_cannot_receive_an_old_tool_answer() {
         }))),
     ));
     assert!(ui.shows("2 passed") && ui.shows("$ cargo test"));
+}
+
+#[test]
+fn center_filters_live_sessions_by_project_and_preserves_the_draft() {
+    let mut ui = Ui::new(144, 30);
+    ui.with_session(&running("draft a plan"));
+    ui.keys("<down><enter>ikeep this");
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    let mut second = shell.projects[0].clone();
+    second.id = ProjectId::from_u128(22);
+    second.title = "Examples".into();
+    second.root = "/examples".into();
+    let mut t = shell_thread("Review changes");
+    t.id = ThreadId::from_u128(21);
+    t.project = second.id;
+    t.status = ThreadStatus::Waiting;
+    t.open_decisions = 1;
+    shell.projects.push(second);
+    shell.threads.push(t);
+    ui.send(Event::Changed);
+    assert!(ui.shows("Command Center") && ui.shows("Examples") && ui.shows("Tasks"));
+    for (label, n) in [("All", "2"), ("Needs you", "1"), ("Working", "1")] {
+        let line = ui.rows().into_iter().find(|l| l.contains(label)).unwrap();
+        assert!(
+            line.split(label)
+                .nth(1)
+                .unwrap()
+                .trim_start()
+                .starts_with(n),
+            "{line}"
+        );
+    }
+    ui.keys("<c-x>p<c-g>");
+    assert!(ui.shows("Sessions by state"));
+    ui.keys("<c-g><tab>");
+    assert!(ui.shows("Review changes") && !ui.shows("+ New session"));
+    ui.tap_text("Working");
+    assert!(!ui.shows("Review changes"));
+    ui.keys("<esc>!");
+    assert_eq!(ui.model.draft().unwrap().text, "keep this!");
+    ui.tap_text("Review changes");
+    assert_eq!(ui.model.thread(), Some(ThreadId::from_u128(21)));
+}
+
+#[test]
+fn offline_and_unknown_are_distinct_and_observers_cannot_start() {
+    let mut ui = Ui::new(40, 23);
+    ui.with_session(&running("draft"));
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.shell.mirror.as_mut().unwrap().shell.threads[0].status = ThreadStatus::Unknown;
+    assert!(ui.shows("unknown") && !ui.shows("New session"));
+    ui.keys("<tab><tab>");
+    assert!(ui.shows("Working state unknown"));
+    ui.shell.sync = SyncState::Stale;
+    ui.send(Event::Changed);
+    ui.keys("<tab><enter>");
+    assert!(ui.shows("Sessions unavailable") && !ui.shows("say hi"));
+    assert_eq!(ui.effects.len(), 0);
+}
+
+#[test]
+fn message_columns_and_task_updates_survive_plain_terminals() {
+    let mut ui = Ui::new(110, 24);
+    with_bot_tasks(&mut ui);
+    let mut events = running("Check the tree");
+    if let ThreadEvent::TurnQueued { item, .. } = &mut events[1] {
+        *item = ItemId::from_u128((37_800_000_u128 << 80) | 0x7000_8000_0000_0000_0000);
+    }
+    events.extend(reply("First point\nSecond point"));
+    ui.set_thread(&events, vec![]);
+    ui.keys("<down><enter>");
+    assert!(
+        ui.shows("10:30") && ui.shows("chief │ First point"),
+        "{}",
+        ui.screen()
+    );
+    assert_eq!(
+        ui.find("Check the tree").unwrap().0,
+        ui.find("Second point").unwrap().0
+    );
+    assert!(ui.shows("│  Tasks") && ui.shows("running the tests"));
+    ui.model.look = botd_tui::Look {
+        ascii: true,
+        color: false,
+    };
+    let task = &mut ui.shell.mirror.as_mut().unwrap().shell.tasks[0];
+    task.phase = botd_client::domain::TaskPhase::Queued;
+    task.doing = None;
+    ui.send(Event::Changed);
+    assert!(
+        ui.shows("queued") && ui.shows(" Tasks") && !ui.shows("│"),
+        "{}",
+        ui.screen()
+    );
+}
+
+#[test]
+fn slash_is_local_until_an_explicit_choice_and_paths_remain_messages() {
+    let mut ui = Ui::new(148, 32);
+    ui.with_session(&running("sample"));
+    ui.keys("<down><enter>i/");
+    assert!(ui.shows("/sessions") && ui.shows("Command Center") && ui.shows("Tasks"));
+    ui.keys("<down><esc>draft /help https://example.org");
+    assert_eq!(
+        ui.model.draft().unwrap().text,
+        "draft /help https://example.org"
+    );
+    ui.keys("<c-u>/tmp/example<enter>");
+    assert!(
+        matches!(ui.effects.last(),Some(Effect::Send{command:Command::Message(s),..}) if s=="/tmp/example")
+    );
+    ui.effects.clear();
+    ui.keys("/keys:<esc>/local:help<enter>");
+    assert!(ui.shows("Keys"), "{}", ui.screen());
+    ui.keys("<esc>/help<c-v>");
+    assert_eq!(ui.model.draft().unwrap().text, "/help");
+    assert_eq!(ui.effects.len(), 0);
+}
+
+#[test]
+fn slash_guards_writes_and_obsolete_context() {
+    let mut ui = Ui::new(40, 25);
+    ui.with_session(&running("sample"));
+    ui.keys("<down><enter>i/daemon:stop<enter>");
+    assert!(
+        ui.shows("confirm") && ui.effects.is_empty(),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("<esc>/interrupt<enter><enter>");
+    assert!(matches!(
+        ui.effects.last(),
+        Some(Effect::Send {
+            command: Command::Interrupt(TURN),
+            ..
+        })
+    ));
+    ui.effects.clear();
+    ui.keys("/stop<enter>");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("<enter>");
+    assert_eq!(ui.effects.len(), 0);
+    ui.keys("/daemon:");
+    assert!(!ui.shows("/interrupt") && !ui.shows("/send"));
+    ui.keys("<esc>/harness:");
+    assert!(ui.shows("No harness catalog"));
+}
+
+#[test]
+fn leader_preserves_drafts_and_never_selects_a_pending_answer() {
+    for w in [40, 100, 148] {
+        let mut ui = Ui::new(w, 30);
+        ui.with_session(&running("example"));
+        ui.keys("<down><enter>inote<c-x>");
+        assert!(ui.shows("Ctrl+X / Composer") && ui.shows("Esc cancel"));
+        ui.keys("z<c-x><esc>");
+        assert_eq!(ui.model.draft().unwrap().text, "note");
+        ui.keys("<c-x>k");
+        let mut events = running("example");
+        events.push(approval());
+        ui.set_thread(&events, vec![]);
+        ui.keys("<c-x>");
+        assert!(
+            ui.shows("Allow this command?") && ui.shows("This pane"),
+            "{}",
+            ui.screen()
+        );
+        ui.keys("1");
+        assert!(!ui.model.panes && ui.effects.is_empty());
+        ui.keys("<c-x>");
+        ui.tap_text("Open Command Center");
+        assert!(matches!(
+            ui.model.overlay,
+            Some(botd_tui::Overlay::Picker(_))
+        ));
+    }
+}
+
+#[test]
+fn prefix_home_end_and_slash_navigation_use_the_current_pane() {
+    let mut ui = Ui::new(100, 24);
+    let mut events = running("heights");
+    events.extend(reply(&"example\n".repeat(60)));
+    ui.with_session(&events);
+    ui.keys("<down><enter><c-x><home>");
+    assert!(ui.model.scroll > 0);
+    ui.keys("<c-x><end>");
+    assert_eq!(ui.model.scroll, 0);
+    ui.keys("i/<down><up><enter>");
+    assert!(ui.shows("Command Center"));
+    assert_eq!(ui.effects.len(), 0);
+}
+
+#[test]
+fn compact_tasks_and_composer_keep_the_same_geometry_for_keys_and_taps() {
+    let mut ui = Ui::new(148, 32);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter>iWrite a note");
+    let (x, y) = ui.find("Write a note").unwrap();
+    let terminal = ui.terminal();
+    let buf = terminal.backend().buffer();
+    for row in y - 1..=y + 1 {
+        assert_eq!(buf[(x, row)].bg, Color::Black);
+    }
+    assert_eq!(buf[(x, y)].fg, Color::White);
+    assert!(!ui.screen().contains(['╭', '╮', '╰', '╯', '┌', '┐', '┘']));
+    assert_eq!(
+        ui.find("Tidy the docs").unwrap().1,
+        ui.find("done").unwrap().1
+    );
+    ui.send(Event::Resize(40, 8));
+    assert!(ui.shows("Write a note"));
+    let (_, at) = ui.find("Write a note").unwrap();
+    assert_eq!(at + 1, ui.find("INSERT").unwrap().1);
+    ui.model.look = botd_tui::Look {
+        ascii: true,
+        color: false,
+    };
+    ui.send(Event::Resize(40, 26));
+    assert!(ui.shows("> Write a note"));
+    for c in &ui.terminal().backend().buffer().content {
+        assert_eq!((c.fg, c.bg), (Color::Reset, Color::Reset));
+    }
+    ui.keys("<c-x>l");
+    ui.tap_text("Tidy the docs");
+    assert!(ui.shows("d Details"));
+}
+
+#[test]
+fn badges_fit_whole_and_long_actor_names_do_not_get_sliced() {
+    let mut ui = Ui::new(80, 26);
+    with_bot_tasks(&mut ui);
+    ui.shell.mirror.as_mut().unwrap().shell.bots[0].name = "longer-agent".into();
+    let mut events = running("check");
+    events.extend(reply("fixture reply"));
+    ui.set_thread(&events, vec![]);
+    ui.keys("<down><enter>");
+    assert!(
+        ui.shows("longer-agent") && ui.shows("fixture reply"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("i");
+    for width in 6..=18 {
+        ui.send(Event::Resize(width, 26));
+        assert_eq!(ui.shows(" INSERT "), width >= 8, "{}", ui.screen());
+        if width < 8 {
+            assert!(!ui.shows(" INS"));
+        }
+        ui.keys("<c-x>");
+        assert_eq!(ui.shows(" ^X PANES "), width >= 10, "{}", ui.screen());
+        if width < 10 {
+            assert!(!ui.shows("^X PA"));
+        }
+        ui.keys("<esc>");
+    }
+}
+
+#[test]
+fn shallow_slash_query_survives_resize_without_dispatch() {
+    let mut ui = Ui::new(60, 8);
+    ui.with_session(&running("demo"));
+    ui.keys("<down><enter>i/help");
+    ui.send(Event::Resize(60, 5));
+    ui.keys("<enter>");
+    assert!(ui.shows("/help"), "{}", ui.screen());
+    assert_eq!(ui.effects.len(), 0);
+    ui.send(Event::Resize(60, 8));
+    ui.keys("<enter>");
+    assert!(ui.shows("Keys"), "{}", ui.screen());
+    ui.keys("<esc>retained");
+    assert_eq!(ui.model.draft().unwrap().text, "retained");
+}
+
+#[test]
+fn center_keeps_the_highlighted_thread_when_a_decision_moves_another_row() {
+    for notify in [false, true] {
+        let mut ui = Ui::new(144, 28);
+        ui.with_session(&running("example"));
+        let mut other = shell_thread("Other review");
+        other.id = OTHER;
+        ui.shell.mirror.as_mut().unwrap().shell.threads.push(other);
+        ui.send(Event::Changed);
+        ui.keys("<down>");
+        assert!(ui.shows("> say hi"), "{}", ui.screen());
+        let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+        shell.threads[1].open_decisions = 1;
+        shell.decisions.push(decision(OTHER));
+        if notify {
+            ui.send(Event::Changed);
+            assert!(ui.shows("> say hi"), "{}", ui.screen());
+        }
+        ui.keys("<enter>");
+        assert_eq!(ui.model.thread(), Some(THREAD));
+        assert_eq!(ui.effects.len(), 0);
+    }
+}
+
+#[test]
+fn a_vanished_center_target_does_not_open_the_replacement() {
+    let mut ui = Ui::new(100, 24);
+    ui.with_session(&running("demo"));
+    ui.keys("<down>");
+    ui.shell.mirror.as_mut().unwrap().shell.threads[0].id = OTHER;
+    ui.send(Event::Changed);
+    ui.keys("<enter><enter>");
+    assert_eq!(ui.model.thread(), None);
+    ui.keys("<up><enter>");
+    assert_eq!(ui.model.thread(), Some(OTHER));
+}
+
+#[test]
+fn unavailable_tasks_cannot_open_cached_decisions_menus_details_or_chats() {
+    for sync in [
+        SyncState::Stale,
+        SyncState::Syncing,
+        SyncState::Failed("offline".into()),
+    ] {
+        for keys in ["", "<enter>", "d"] {
+            let mut ui = Ui::new(120, 30);
+            with_bot_tasks(&mut ui);
+            ui.keys("<down><enter><c-x>l");
+            ui.keys(keys);
+            ui.shell.sync = sync.clone();
+            ui.keys("<enter>");
+            assert!(
+                ui.model.overlay.is_none() && ui.shows("Tasks unavailable"),
+                "{}",
+                ui.screen()
+            );
+            ui.shell
+                .mirror
+                .as_mut()
+                .unwrap()
+                .shell
+                .decisions
+                .push(decision(OTHER));
+            ui.send(Event::Changed);
+            ui.keys("<enter>dc");
+            assert!(ui.model.overlay.is_none(), "{}", ui.screen());
+            assert_eq!(ui.model.thread(), Some(THREAD));
+            assert_eq!(ui.effects.len(), 0);
+        }
+    }
+}
+
+#[test]
+fn disconnected_tasks_wait_for_a_current_snapshot() {
+    let mut ui = Ui::new(120, 24);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter><c-x>l");
+    let status = ui.status.clone();
+    ui.status = Status::Connecting;
+    ui.keys("<enter>d");
+    assert!(ui.shows("Tasks unavailable") && ui.model.overlay.is_none());
+    ui.status = status;
+    ui.shell.mirror.as_mut().unwrap().shell.tasks[0].title = "Replacement work".into();
+    ui.send(Event::Changed);
+    assert!(ui.shows("Replacement work"));
+    ui.keys("<enter>");
+    assert!(ui.shows("d Details"));
+    assert_eq!(ui.effects.len(), 0);
+}
+
+#[test]
+fn stale_center_click_never_opens_the_new_occupant() {
+    let mut ui = Ui::new(144, 28);
+    ui.with_session(&running("example"));
+    let mut other = shell_thread("Other review");
+    other.id = OTHER;
+    ui.shell.mirror.as_mut().unwrap().shell.threads.push(other);
+    ui.send(Event::Changed);
+    ui.keys("<down>");
+    let (x, y) = ui.find("> say hi").unwrap();
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.threads[1].open_decisions = 1;
+    shell.decisions.push(decision(OTHER));
+    ui.tap(x + 2, y);
+    assert_eq!(ui.model.thread(), None, "{}", ui.screen());
+    assert_eq!(ui.effects.len(), 0);
+    ui.send(Event::Changed);
+    ui.tap_text("> say hi");
+    assert_eq!(ui.model.thread(), Some(THREAD));
+}
+
+#[test]
+fn mode_chip_includes_both_padding_cells_and_reaches_the_right_edge() {
+    for (width, height, right) in [(148, 32, 114), (100, 24, 66), (40, 26, 40), (60, 8, 60)] {
+        let mut ui = Ui::new(width, height);
+        ui.with_session(&running("example"));
+        ui.keys("<down><enter>iDraft");
+        for (key, label) in [("", "INSERT"), ("<esc>", "NORMAL")] {
+            ui.keys(key);
+            let (x, y) = ui.find(label).unwrap();
+            assert_eq!(x + 7, right);
+            assert_eq!(ui.find("Draft").unwrap().1 + 1, y);
+            let terminal = ui.terminal();
+            let buf = terminal.backend().buffer();
+            assert_eq!(buf[(x - 2, y)].bg, Color::Black);
+            for col in x - 1..right {
+                assert_eq!(buf[(col, y)].bg, Color::DarkGray);
+            }
+            for col in [x - 1, right - 1] {
+                assert_eq!(buf[(col, y)].symbol(), " ");
+            }
+        }
+    }
+}
+
+#[test]
+fn task_gap_ignores_taps_and_the_marker_does_not_move_titles() {
+    let mut ui = Ui::new(148, 30);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter>iDraft");
+    let (x, y) = ui.find("Tidy the docs").unwrap();
+    assert!(
+        ui.rows()[usize::from(y - 1)]
+            .chars()
+            .skip(116)
+            .all(|c| c == ' ')
+    );
+    let before = ui.screen();
+    ui.tap(x, y - 1);
+    assert_eq!(before, ui.screen());
+    assert_eq!(ui.effects.len(), 0);
+    ui.keys("<c-x>lj");
+    assert_eq!(ui.find("Tidy the docs"), Some((x, y)));
+    assert!(ui.shows("> ✓ Tidy the docs"));
+    let terminal = ui.terminal();
+    let buf = terminal.backend().buffer();
+    for col in x - 4..x - 4 + 30 {
+        assert_eq!(buf[(col, y)].bg, Color::Black);
+        assert_eq!(buf[(col, y - 1)].bg, Color::Reset);
+    }
+    ui.send(Event::Resize(100, 12));
+    assert!(ui.shows("> ✓ Tidy the docs"), "{}", ui.screen());
+    let (_, short) = ui.find("Tidy the docs").unwrap();
+    assert_ne!(ui.rows()[usize::from(short - 1)].trim(), "");
+    ui.tap_text("Tidy the docs");
+    assert!(ui.shows("> d Details"));
+}
+
+#[test]
+fn session_band_spans_the_row_and_message_gaps_break_the_rule() {
+    let mut ui = Ui::new(148, 26);
+    with_bot_tasks(&mut ui);
+    let mut events = running("Check widths");
+    events.extend(reply("Start here with several words that must run beyond the available line length and wrap safely."));
+    ui.set_thread(&events, vec![]);
+    ui.keys("<down><enter>");
+    let (x, y) = ui.find("Start here").unwrap();
+    let (marker, row) = ui.find("> chief").unwrap();
+    let term = ui.terminal();
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(x - 2, y - 1)].symbol(), " ");
+    for line in [y - 2, y, y + 1] {
+        assert_eq!(buf[(x - 2, line)].symbol(), "│");
+    }
+    for col in marker..marker + 29 {
+        assert_eq!(buf[(col, row)].bg, Color::Black);
+    }
+    ui.shell.mirror.as_mut().unwrap().shell.tasks[2].title = "文書の整理".into();
+    ui.send(Event::Changed);
+    let (end, row) = ui.find("done").unwrap();
+    assert_eq!(end, 147 - 4);
+    let term = ui.terminal();
+    let buf = term.backend().buffer();
+    for (x, s) in (121..131).step_by(2).zip("文書の整理".chars()) {
+        assert_eq!(buf[(x, row)].symbol(), s.to_string());
+    }
 }
