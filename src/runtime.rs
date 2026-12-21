@@ -2,6 +2,8 @@
 
 mod directory;
 mod portraits;
+#[cfg(test)]
+mod resume_tests;
 
 use std::fmt::Write as _;
 use std::io::{self, Stdout};
@@ -182,7 +184,7 @@ async fn interact(
                 status: &connection,
             };
             terminal.draw(&mut model, &data, &mut pictures, presence.focused)?;
-            terminal_link.sync(crate::rex::wanted(&model, &data));
+            terminal_link.sync(&model, &data, &mut io::stdout());
             crate::view::animating(&model, &data)
         };
         picker.sync(&client, &model, &connection);
@@ -247,7 +249,7 @@ async fn interact(
         .await;
         if model.quit {
             // The person quit: nothing to bring back after a restart.
-            terminal_link.quit();
+            terminal_link.resume(None, &mut io::stdout());
             break;
         }
     }
@@ -295,7 +297,11 @@ struct Link {
 impl Link {
     fn detect(allowed: bool) -> Self {
         let rex = allowed && std::env::var_os("REX_BLOCK").is_some_and(|v| !v.is_empty());
-        let token = std::env::var(TOKEN).ok().filter(|t| {
+        Self::new(rex, allowed.then(|| std::env::var(TOKEN).ok()).flatten())
+    }
+
+    fn new(rex: bool, token: Option<String>) -> Self {
+        let token = token.filter(|t| {
             (22..=64).contains(&t.len())
                 && t.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
@@ -308,7 +314,16 @@ impl Link {
     }
 
     /// Tells the terminal what changed since the last call.
-    fn sync(&mut self, wanted: crate::rex::Wanted) {
+    fn sync(&mut self, model: &Model, data: &Data, out: &mut impl io::Write) {
+        let wanted = crate::rex::wanted(model, data);
+        // A missing mirror is temporary. A directory conversation or unsent
+        // draft deliberately has no safe command to restore.
+        if wanted.resume.is_some()
+            || model.directory.opened.is_some()
+            || matches!(model.screen, crate::Screen::Draft { .. })
+        {
+            self.resume(wanted.resume, out);
+        }
         if self.rex
             && wanted.tab != self.sent.tab
             && let Some(tab) = &wanted.tab
@@ -323,30 +338,34 @@ impl Link {
             write_out(&out);
             STATUS_SET.store(!wanted.status.is_empty(), Ordering::SeqCst);
         }
-        if wanted.resume != self.sent.resume
-            && let Some(argv) = &wanted.resume
-        {
-            self.resume(Some(argv));
-        }
-        self.sent = wanted;
+        self.sent.tab = wanted.tab;
+        self.sent.status = wanted.status;
     }
 
-    fn resume(&self, argv: Option<&[String]>) {
+    // OSC 7577 clears only the reporting process's record. Never clear on
+    // hangup, termination or terminal loss. Only remember flushed reports.
+    fn resume(&mut self, next: Option<Vec<String>>, out: &mut impl io::Write) {
         let Some(token) = &self.token else { return };
-        let time = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let body = crate::rex::resume_report(std::process::id(), time, argv, token);
-        write_out(&format!("\x1b]7577;{body}\x1b\\"));
+        if self.sent.resume == next {
+            return;
+        }
+        let Ok(now) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) else {
+            return;
+        };
+        let body =
+            crate::rex::resume_report(std::process::id(), now.as_secs(), next.as_deref(), token);
+        if out
+            .write_all(format!("\x1b]7577;{body}\x1b\\").as_bytes())
+            .and_then(|()| out.flush())
+            .is_ok()
+        {
+            self.sent.resume = next;
+        }
     }
 
     fn forget(&mut self) {
         self.sent.resume = None;
         self.sent.status = Vec::new();
-    }
-
-    fn quit(&self) {
-        self.resume(None);
     }
 }
 
