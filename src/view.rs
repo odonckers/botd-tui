@@ -14,6 +14,7 @@ use ratatui::widgets::{Block, Borders, Clear, Padding, Paragraph};
 use unicode_width::UnicodeWidthChar;
 
 use crate::action::{self, ACTIONS, Action, Context};
+use crate::avatar::{self, Icon, Slot};
 use crate::model::{Data, Focus, Host, List, Mode, Model, Overlay, Screen};
 use crate::theme::{self, Badge, Look, bold, dim, reversed};
 use crate::tools::ToolKind;
@@ -264,6 +265,11 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
+            let label = if spec.action == Action::Contacts && model.in_contacts() {
+                "sessions"
+            } else {
+                label
+            };
             if entries.iter().any(|e| e.action == spec.action)
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
@@ -324,6 +330,7 @@ pub fn text_width(text: &str) -> u16 {
 /// What a picker row opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Contact(Option<crate::contacts::Target>),
     Thread(ThreadId),
     New(String),
     /// A command of the palette: an action of the table, in its context.
@@ -343,6 +350,9 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
+        Some(Overlay::Picker(p)) if p.list == List::Contacts => {
+            return crate::contacts::rows(model, data, &p.query);
+        }
         Some(Overlay::Picker(p)) if p.list == List::Commands => {
             return command_rows(model, data, &p.query);
         }
@@ -618,9 +628,29 @@ pub fn animating(model: &Model, data: &Data) -> bool {
 }
 
 pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
+    paint(frame, model, data, false);
+}
+
+/// Produce the ordinary frame and at most one placement for the runtime.
+/// Only a live mirror can claim a slot. Stale views keep their text.
+pub(crate) fn paint(frame: &mut Frame, model: &Model, data: &Data, graphics: bool) -> Option<Slot> {
+    let graphics = graphics
+        && data.shell.sync == SyncState::Live
+        && matches!(data.status, Status::Connected { .. })
+        && (frame.area().width, frame.area().height) == model.size;
+    let mut slot = None;
     let layout = layout(model, data);
     if !layout.side_overlay {
-        conversation(frame, model, data, &layout);
+        slot = conversation(
+            frame,
+            model,
+            data,
+            &layout,
+            graphics
+                && model.overlay.is_none()
+                && data.thread.is_some_and(|t| t.sync == SyncState::Live)
+                && data.mirror(model).is_some(),
+        );
     }
     if let Some(side) = layout.side {
         crate::side::draw(frame, model, data, side);
@@ -629,7 +659,15 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
     match &model.overlay {
         Some(Overlay::Picker(picker)) => {
             if let Some(area) = layout.overlay {
-                picker_box(frame, model, data, picker, area, layout.overlay_rows);
+                slot = picker_box(
+                    frame,
+                    model,
+                    data,
+                    picker,
+                    area,
+                    layout.overlay_rows,
+                    graphics,
+                );
             }
         }
         Some(Overlay::Help { scroll }) => {
@@ -664,6 +702,7 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
     if !model.look.color {
         theme::strip_colors(frame.buffer_mut());
     }
+    slot
 }
 
 /// The pane keys go to, if no overlay covers it.
@@ -691,7 +730,23 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
         Screen::Draft { root, .. } => ("New session".to_owned(), folder_name(root)),
         Screen::Thread(id) => {
             let summary = shell.and_then(|s| s.thread(*id));
-            let title = summary.map_or_else(|| "Session".to_owned(), |t| t.title.clone());
+            let title = match (
+                model.host_name.as_deref(),
+                shell.and_then(|s| s.bots.iter().find(|b| b.standing_thread == Some(*id))),
+            ) {
+                (Some(host), Some(bot)) => format!(
+                    "{} · {}",
+                    crate::contacts::clean(host),
+                    crate::contacts::clean(&bot.name)
+                ),
+                _ => summary.map_or_else(|| "Session".to_owned(), |t| t.title.clone()),
+            };
+            let title = model
+                .directory
+                .opened
+                .as_ref()
+                .filter(|o| o.thread == *id)
+                .map_or(title, |o| o.address.to_string());
             let project = summary
                 .and_then(|t| shell.and_then(|s| s.project(t.project)))
                 .map_or_else(String::new, |p| p.title.clone());
@@ -701,6 +756,10 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     let (state, style) = match data.status {
         Status::Connecting => ("connecting", theme::working()),
         Status::Disconnected { .. } => ("offline", theme::error()),
+        Status::Connected {
+            role: botd_client::protocol::Role::Observer,
+            ..
+        } => ("read only", dim()),
         Status::Connected { .. } => match model.thread().and_then(|id| shell?.thread(id)) {
             Some(t) if t.open_decisions > 0 => ("waiting on you", theme::attention()),
             Some(t) => match t.status {
@@ -714,9 +773,35 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     (title, project, state.to_owned(), style)
 }
 
-fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
+fn conversation(
+    frame: &mut Frame,
+    model: &Model,
+    data: &Data,
+    layout: &Layout,
+    graphics: bool,
+) -> Option<Slot> {
+    let area = layout.transcript_box;
+    let avatar = if area.width >= 26 && area.height > 0 && model.notice.is_none() && !model.panes {
+        model.thread().and_then(|thread| {
+            let bot = crate::contacts::visible(model, data)
+                .iter()
+                .find(|entry| entry.standing_thread == Some(thread))?;
+            let x = area.x + u16::from(model.look.panes != Panes::Compact);
+            let slot = Icon::select(bot, graphics).map(|icon| Slot {
+                bot: bot.id,
+                icon,
+                thread,
+                at: Position::new(x, area.y),
+            });
+            Some((slot, bot.name.as_str()))
+        })
+    } else {
+        None
+    };
     let has_focus = focused(model) == Some(Focus::Transcript);
-    let room = layout.transcript_box.width.saturating_sub(4);
+    let room = area
+        .width
+        .saturating_sub(if avatar.is_some() { 6 } else { 4 });
     let (title, project, state, state_style) = heading(model, data);
     let mut left = if let Some(notice) = &model.notice {
         vec![Span::styled(
@@ -738,6 +823,16 @@ fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) 
         }
         spans
     };
+    if let Some((slot, name)) = &avatar {
+        left.insert(
+            0,
+            if slot.is_some() {
+                Span::raw("  ")
+            } else {
+                Span::styled(avatar::initials(name), reversed())
+            },
+        );
+    }
     if has_focus && model.panes {
         left.insert(0, Span::styled(Badge::Pane.label(), Badge::Pane.style()));
     }
@@ -769,6 +864,7 @@ fn conversation(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) 
         frame.render_widget(Paragraph::new(Span::styled(note, reversed())), at);
     }
     composer(frame, model, data, layout);
+    avatar.and_then(|(slot, _)| slot)
 }
 
 /// What the keys typed so far wait on, as vim's showcmd: a count, an
@@ -958,13 +1054,20 @@ fn picker_box(
     picker: &crate::model::Picker,
     area: Rect,
     rows_area: Rect,
-) {
+    graphics: bool,
+) -> Option<Slot> {
     frame.render_widget(Clear, area);
     let block = pane(model.look)
         .border_style(theme::focused_border())
         .title(Span::styled(
             match picker.list {
                 List::Sessions => " Sessions ",
+                List::Contacts
+                    if model.directory.refresh && matches!(model.directory.rows, Some(Ok(_))) =>
+                {
+                    " Contacts · cached · updating "
+                }
+                List::Contacts => " Contacts · bot@server ",
                 List::Commands => " Commands ",
                 List::Files(ToolKind::Browser) => " Links ",
                 List::Files(_) => " Files ",
@@ -983,7 +1086,74 @@ fn picker_box(
         cursor_x.min(query_area.right().saturating_sub(1)),
         query_area.y,
     ));
-    let rows = picker_rows(model, data);
+    let mut rows = picker_rows(model, data);
+    let slot = if rows_area.width >= 20 {
+        decorate_rows(
+            picker,
+            rows_area,
+            &mut rows,
+            crate::contacts::visible(model, data),
+            graphics,
+        )
+    } else {
+        None
+    };
+    draw_rows(frame, picker, rows_area, &rows);
+    slot
+}
+
+fn decorate_rows(
+    picker: &crate::model::Picker,
+    area: Rect,
+    rows: &mut [PickerRow],
+    entries: &[crate::contacts::Entry],
+    graphics: bool,
+) -> Option<Slot> {
+    if entries.is_empty() {
+        return None;
+    }
+    let height = usize::from(area.height);
+    let first = (picker.selected + 1).saturating_sub(height);
+    let mut slot = None;
+    for (n, row) in rows.iter_mut().enumerate().skip(first).take(height) {
+        // Session labels reserve two ASCII cells for a decision marker.
+        // Skip decoration if it would shorten the host or bot address.
+        let (thread, offset) = match &row.pick {
+            Pick::Thread(id) => (*id, 2u16),
+            Pick::Contact(Some(target)) => (target.thread, 0),
+            _ => continue,
+        };
+        if text_width(&row.label).saturating_add(3) > area.width {
+            continue;
+        }
+        let Some(bot) = entries.iter().find(|e| e.standing_thread == Some(thread)) else {
+            continue;
+        };
+        let Some((flag, label)) = row.label.split_at_checked(usize::from(offset)) else {
+            continue;
+        };
+        let mark = if let Some(icon) = Icon::select(bot, n == picker.selected && graphics) {
+            slot = Some(Slot {
+                icon,
+                bot: bot.id,
+                thread,
+                at: Position::new(area.x + offset, area.y + n16(n - first)),
+            });
+            "  ".to_owned()
+        } else {
+            avatar::initials(bot.name.as_str())
+        };
+        row.label = format!("{flag}{mark} {label}");
+    }
+    slot
+}
+
+pub(crate) fn draw_rows(
+    frame: &mut Frame,
+    picker: &crate::model::Picker,
+    rows_area: Rect,
+    rows: &[PickerRow],
+) {
     let height = usize::from(rows_area.height);
     let first = (picker.selected + 1).saturating_sub(height);
     let mut lines = Vec::new();
@@ -997,6 +1167,8 @@ fn picker_box(
         let text = clip(&text, rows_area.width);
         let style = if n == picker.selected {
             theme::chosen()
+        } else if matches!(row.pick, Pick::Contact(None)) {
+            dim()
         } else if row.label.starts_with('!') {
             theme::attention()
         } else {

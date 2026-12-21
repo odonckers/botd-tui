@@ -21,8 +21,8 @@ base64 = "0.23.1"
 # botd commit until the next botd release publishes what botui uses; then it
 # moves to a crates.io version. botd-config is here only for `[hosts]`,
 # which botd-client reads to pick a daemon.
-botd-client = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53" }
-botd-config = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53" }
+botd-client = { git = "https://github.com/odonckers/botd", rev = "a08b68f998040e285783f524eb9dba70af356581" }
+botd-config = { git = "https://github.com/odonckers/botd", rev = "a08b68f998040e285783f524eb9dba70af356581" }
 clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context", "suggestions"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 serde = { version = "1.0.230", features = ["derive"] }
@@ -35,7 +35,7 @@ unicode-width = "0.2"
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
 
 [dev-dependencies]
-botd-domain = { git = "https://github.com/odonckers/botd", rev = "b48a8f12122965125790bcf33c39989a3c7ecd53", features = ["testing"] }
+botd-domain = { git = "https://github.com/odonckers/botd", rev = "a08b68f998040e285783f524eb9dba70af356581", features = ["testing"] }
 clap_mangen = "0.3.4"
 tempfile = "3"
 

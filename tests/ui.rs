@@ -1286,6 +1286,51 @@ fn the_conversation_shows_the_threads_its_agent_started_as_a_tree() {
     assert!(ui.shows("└ … Review the form  Explore"), "{}", ui.screen());
 }
 
+#[test]
+fn contacts_never_use_management_inventory() {
+    for width in [38, 120] {
+        let mut ui = Ui::new(width, 24);
+        with_bot_tasks(&mut ui);
+        ui.keys("<c-b>");
+        assert!(ui.shows("Contacts") && ui.shows("refreshing"));
+        assert!(!ui.shows("chief"));
+        ui.shell.sync = SyncState::Stale;
+        ui.send(Event::Changed);
+        assert!(ui.shows("offline"));
+        ui.shell.sync = SyncState::Failed("private diagnostic".into());
+        ui.send(Event::Changed);
+        assert!(ui.shows("no access") && !ui.shows("private diagnostic"));
+        ui.keys("<c-b>");
+        assert!(ui.shows("Sessions"));
+    }
+}
+
+#[test]
+fn disconnected_hosts_cannot_open_the_active_thread() {
+    let mut ui = Ui::new(40, 24);
+    with_bot_tasks(&mut ui);
+    ui.model.host_name = Some("studio".into());
+    ui.model.known_hosts = vec!["studio".into(), "nas".into()];
+    ui.tap_text("contacts");
+    assert!(ui.shows("not connected · nas"), "{}", ui.screen());
+    ui.tap_text("nas");
+    assert_eq!(ui.model.thread(), None);
+}
+
+#[test]
+fn observer_cannot_submit_a_draft() {
+    let mut ui = Ui::new(55, 24);
+    with_bot_tasks(&mut ui);
+    ui.tap_text("chief");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("ihello<enter>");
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert!(ui.shows("read only"));
+    assert_eq!(ui.model.draft().unwrap().text, "hello");
+}
+
 /// A bot, chief, whose standing thread is the session's thread, with a
 /// task that has two workers, one started by the other, a subtask with a
 /// worker of its own, and a finished task.

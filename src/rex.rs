@@ -44,7 +44,11 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     let tab = bot
         .map(|b| b.name.clone())
         .or_else(|| thread.map(|t| t.title.clone()));
-    let resume = Some(attach(shell, id));
+    let resume = model
+        .directory
+        .opened
+        .is_none()
+        .then(|| attach(model, shell, id));
     let mut status = Vec::new();
     if let Some(thread) = thread {
         status.push(report(
@@ -92,9 +96,17 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     }
 }
 
-/// The command that opens thread `id`: `botui attach <bot>` for a bot's own
-/// thread, else `botui attach --thread <id>`.
-pub fn attach(shell: &ShellSnapshot, id: ThreadId) -> Vec<String> {
+/// Keep a named connection on the same host, including after a Rex restart.
+pub fn attach(model: &Model, shell: &ShellSnapshot, id: ThreadId) -> Vec<String> {
+    if let Some(alias) = &model.host_name {
+        return vec![
+            "botui".into(),
+            format!("--host={alias}"),
+            "attach".into(),
+            "--thread".into(),
+            id.to_string(),
+        ];
+    }
     match shell.bots.iter().find(|b| b.standing_thread == Some(id)) {
         Some(bot) => vec!["botui".into(), "attach".into(), bot.name.clone()],
         None => vec![
