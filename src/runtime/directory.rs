@@ -9,7 +9,7 @@ use botd_client::protocol::Role;
 use botd_client::{Client, ContactError, Status, Subscription, SyncState, ThreadMirror};
 
 use crate::Model;
-use crate::contacts::{Entry, Intent, Opened};
+use crate::contacts::{Entry, Intent, Opened, Selection};
 
 type Follow = (ThreadId, Subscription<ThreadMirror>);
 type Live = (Opened, Subscription<ThreadMirror>);
@@ -183,7 +183,7 @@ type Pending = Pin<Box<dyn Future<Output = Reply> + Send>>;
 
 #[derive(Default)]
 pub(super) struct Picker {
-    task: Option<(Option<Intent>, Pending)>,
+    task: Option<(Option<Selection>, Pending)>,
 }
 
 impl Picker {
@@ -210,7 +210,7 @@ impl Picker {
             Box::pin(async move {
                 match intent {
                     Some(intent) => Reply::Conversation(Box::new(
-                        tokio::time::timeout(Duration::from_secs(15), open(&client, intent))
+                        tokio::time::timeout(Duration::from_secs(15), open(&client, intent.target))
                             .await
                             .unwrap_or(Err("lookup timed out")),
                     )),
@@ -229,14 +229,27 @@ impl Picker {
 
     pub fn accept(&mut self, model: &mut Model, followed: &mut Option<Follow>, reply: Reply) {
         self.task = None;
-        model.directory.intent = None;
+        let write = model.directory.intent.take().is_some_and(|s| s.write);
         model.directory.refresh = false;
         match reply {
             Reply::Rows(rows) => model.directory.rows = Some(rows),
             Reply::Conversation(result) => match *result {
                 Ok((opened, sub)) => {
-                    model.overlay = None;
-                    crate::update::open(model, crate::view::Pick::Thread(opened.thread));
+                    let ready = {
+                        let view = sub.view();
+                        view.sync == SyncState::Live
+                            && view
+                                .mirror
+                                .as_ref()
+                                .and_then(|m| m.stream.thread())
+                                .is_some_and(|t| crate::transcript::open_request(t).is_none())
+                    };
+                    if write && ready && crate::contacts::operator(&opened.status) {
+                        crate::update::chat(model, opened.thread);
+                    } else {
+                        model.overlay = None;
+                        crate::update::open(model, crate::view::Pick::Thread(opened.thread));
+                    }
                     *followed = Some((opened.thread, sub));
                     model.directory.opened = Some(opened);
                     model.directory.rows = None;

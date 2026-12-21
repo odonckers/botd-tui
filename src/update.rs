@@ -559,6 +559,14 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         | Action::Visual
         | Action::VisualLine
         | Action::SwapEnds => vim::vim(model, action, typed),
+        Action::WriteContact => {
+            if crate::contacts::can_write(model, data) {
+                choose(model, Context::Picker, data);
+                if let Some(selection) = &mut model.directory.intent {
+                    selection.write = true;
+                }
+            }
+        }
         Action::Choose => return choose_and_run(model, context, data),
     }
     Vec::new()
@@ -961,7 +969,7 @@ fn acted_card(model: &Model, data: &Data) -> Option<Card> {
 }
 
 /// Opens the conversation `thread` with the composer ready.
-fn chat(model: &mut Model, thread: ThreadId) {
+pub(crate) fn chat(model: &mut Model, thread: ThreadId) {
     model.overlay = None;
     open(model, Pick::Thread(thread));
     insert_mode(model);

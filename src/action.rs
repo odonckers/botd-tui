@@ -204,6 +204,7 @@ pub enum Action {
     SwapEnds,
     Leave,
     Choose,
+    WriteContact,
     Close,
     /// Shows a task's thread tree.
     Unfold,
@@ -432,6 +433,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::Down, "down", Any(&[code(KeyCode::Down), ctrl('n'), ctrl('j')]), None, "Select the next row."),
     spec(C::Picker, A::Up, "up", Any(&[code(KeyCode::Up), ctrl('p'), ctrl('k')]), None, "Select the previous row."),
     spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
+    spec(C::Picker, A::WriteContact, "write_contact", Any(&[code(KeyCode::Tab)]), Some("write"), "In contacts, open the conversation ready to write. A pending request takes priority."),
     spec(C::Picker, A::Contacts, "contacts", Any(&[ctrl('b')]), Some("contacts"), "Switch between contacts and sessions."),
     spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),

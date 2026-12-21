@@ -241,6 +241,17 @@ pub struct BarEntry {
     pub action: Action,
 }
 
+fn read_only_contact(model: &Model, data: &Data) -> bool {
+    model.directory.opened.is_some()
+        && matches!(
+            data.status,
+            Status::Connected {
+                role: botd_client::protocol::Role::Observer,
+                ..
+            }
+        )
+}
+
 /// The options bar for the current context: the open request's answers
 /// first, then every action of the focused context with a label.
 pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
@@ -274,6 +285,9 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
                 || (spec.action == Action::Compose && model.draft_key().is_none())
+                || (matches!(spec.action, Action::Compose | Action::Send)
+                    && read_only_contact(model, data))
+                || (spec.action == Action::WriteContact && !crate::contacts::can_write(model, data))
                 || (spec.action == Action::NewTab && model.host != Host::Rex)
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
@@ -603,6 +617,22 @@ pub fn transcript_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'sta
         }
         Screen::Thread(_) => {
             if let Some(mirror) = data.mirror(model) {
+                if let Some(contact) = &model.directory.opened
+                    && model.thread() == Some(contact.thread)
+                    && data.status == &contact.status
+                    && data.thread.is_some_and(|v| v.sync == SyncState::Live)
+                    && mirror.stream.thread().is_some_and(|t| t.turns().is_empty())
+                {
+                    let greeting = if crate::contacts::operator(data.status) {
+                        format!(
+                            "Say hello to {}.",
+                            crate::contacts::clean(contact.entry.name.as_str())
+                        )
+                    } else {
+                        "No messages yet.".to_owned()
+                    };
+                    return vec![Line::styled(clip(&greeting, width), bold())];
+                }
                 return transcript::lines(mirror, width);
             }
             let text = match data.thread.map(|v| &v.sync) {
@@ -910,6 +940,15 @@ fn answering(model: &Model, data: &Data) -> Option<String> {
     })
 }
 
+fn composer_hint(model: &Model, data: &Data) -> Line<'static> {
+    let hint = if read_only_contact(model, data) {
+        "read only"
+    } else {
+        "press i to write"
+    };
+    Line::from(vec![Span::styled("› ", bold()), Span::styled(hint, dim())])
+}
+
 fn composer(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
     let area = layout.composer_box;
     if area.height == 0 {
@@ -995,10 +1034,7 @@ fn composer(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
         lines.push(Line::from(spans));
     }
     if draft.text.is_empty() && mode.is_none() {
-        lines = vec![Line::from(vec![
-            Span::styled("› ", bold()),
-            Span::styled("press i to write", dim()),
-        ])];
+        lines = vec![composer_hint(model, data)];
     }
     frame.render_widget(Paragraph::new(lines), text_area);
     if let Some(mode) = mode {
