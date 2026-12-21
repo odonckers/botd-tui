@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use botd_client::ThreadMirror;
 use botd_client::domain::{
-    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult,
-    ItemStatus, Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId,
-    TurnOutcome, TurnPhase,
+    ApprovalAction, DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemId,
+    ItemResult, ItemStatus, Request, RequestAnswer, RequestDetails, RequestResolution, Thread,
+    TurnId, TurnOutcome, TurnPhase,
 };
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -573,15 +573,40 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item, bot: &str, inbo
             HarnessContent::FileChange { files } => {
                 out.blank();
                 for file in files {
-                    let verb = match file.change {
-                        FileChangeKind::Add => "added ",
-                        FileChangeKind::Modify => "edited ",
-                        FileChangeKind::Delete => "deleted ",
-                    };
-                    out.marked(status, verb, &file.path, Style::new());
+                    let action = file_action(status, file.change);
+                    out.marked(status, "", &format!("{action} {}", file.path), Style::new());
                 }
             }
         },
+    }
+}
+
+pub(crate) fn file_action(status: ItemStatus, kind: FileChangeKind) -> &'static str {
+    let (pending, done, failed, interrupted) = match kind {
+        FileChangeKind::Add => (
+            "Proposed addition:",
+            "added",
+            "Add failed:",
+            "Add interrupted:",
+        ),
+        FileChangeKind::Modify => (
+            "Proposed edit:",
+            "edited",
+            "Edit failed:",
+            "Edit interrupted:",
+        ),
+        FileChangeKind::Delete => (
+            "Proposed deletion:",
+            "deleted",
+            "Delete failed:",
+            "Delete interrupted:",
+        ),
+    };
+    match status {
+        ItemStatus::InProgress => pending,
+        ItemStatus::Completed => done,
+        ItemStatus::Failed => failed,
+        ItemStatus::Interrupted => interrupted,
     }
 }
 
@@ -658,6 +683,31 @@ fn mark(status: ItemStatus) -> (&'static str, Style) {
     }
 }
 
+fn approval_preview(out: &mut Out, action: ApprovalAction, summary: &str) {
+    let prompt = match action {
+        ApprovalAction::FileChange => "Allow this file change?",
+        ApprovalAction::FileRead => "Allow this file read?",
+        ApprovalAction::Command => "Allow this command?",
+        ApprovalAction::Tool => "Allow this tool call?",
+        ApprovalAction::Other => "Allow this action?",
+    };
+    out.text_styled(
+        "? ",
+        theme::attention().add_modifier(Modifier::REVERSED),
+        prompt,
+        bold(),
+    );
+    for line in summary.split('\n') {
+        let style = match action {
+            ApprovalAction::FileChange if line.starts_with("- ") => theme::error(),
+            ApprovalAction::FileChange if line.starts_with("+ ") => theme::ok(),
+            ApprovalAction::FileChange if line.starts_with("@@") => theme::accent(),
+            _ => Style::new(),
+        };
+        out.text("  ", line, style);
+    }
+}
+
 /// A request, with its numbered answers when `keys` says the number keys
 /// go to it. Any other open request waits its turn.
 fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Option<Submission>) {
@@ -669,14 +719,7 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Optio
                 RequestDetails::Approval {
                     action, summary, ..
                 } => {
-                    let what = format!("{action:?}").to_lowercase();
-                    out.text_styled(
-                        "? ",
-                        theme::attention().add_modifier(Modifier::REVERSED),
-                        &format!("Allow this {what}?"),
-                        bold(),
-                    );
-                    out.text("  ", summary, Style::new());
+                    approval_preview(out, *action, summary);
                 }
                 RequestDetails::Question { questions } => {
                     for question in questions {

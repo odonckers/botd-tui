@@ -10,7 +10,7 @@
 
 use botd_client::domain::{BotId, OrderKind, TaskId, TaskPhase};
 use botd_client::domain::{
-    FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult, ItemStatus,
+    FileChange, FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult, ItemStatus,
     PermissionMode, Thread, ThreadId,
 };
 use botd_client::protocol::{ShellSnapshot, TaskSummary, ThreadStatus, ThreadSummary};
@@ -561,9 +561,11 @@ pub fn details(
                     out.text(plan, Style::new());
                 }
                 out.heading("Changed files");
-                let files = changed_files(thread);
+                let files = latest_files(
+                    file_changes(thread).filter(|(status, _)| *status == ItemStatus::Completed),
+                );
                 if files.is_empty() {
-                    out.text("none yet", dim());
+                    out.text("none confirmed", dim());
                 }
                 for (path, kind) in files {
                     let (mark, style) = match kind {
@@ -575,6 +577,16 @@ pub fn details(
                         Span::styled(format!("{mark} "), style),
                         Span::raw(path),
                     ]));
+                }
+                let mut attempts = file_changes(thread)
+                    .filter(|(status, _)| *status != ItemStatus::Completed)
+                    .peekable();
+                if attempts.peek().is_some() {
+                    out.heading("Other file actions");
+                    for (status, file) in attempts {
+                        let label = transcript::file_action(status, file.change);
+                        out.text(&format!("{label} {}", file.path), Style::new());
+                    }
                 }
             }
             if let Some(card) = card {
@@ -694,17 +706,28 @@ fn latest_plan(thread: &Thread) -> Option<&str> {
     })
 }
 
-/// Every file the thread changed, once each, by its latest change.
+fn file_changes(thread: &Thread) -> impl Iterator<Item = (ItemStatus, &FileChange)> {
+    thread.items().iter().flat_map(|item| {
+        let files = match item.content() {
+            ItemContent::Harness(HarnessContent::FileChange { files }) => files.as_slice(),
+            _ => &[],
+        };
+        files.iter().map(move |file| (item.status(), file))
+    })
+}
+
+/// The file picker also lets the user inspect failed or interrupted edits.
 pub fn changed_files(thread: &Thread) -> Vec<(String, FileChangeKind)> {
-    let mut files: Vec<(String, FileChangeKind)> = Vec::new();
-    for item in thread.items() {
-        if let ItemContent::Harness(HarnessContent::FileChange { files: changed }) = item.content()
-        {
-            for f in changed {
-                files.retain(|(p, _)| p != &f.path);
-                files.push((f.path.clone(), f.change));
-            }
-        }
+    latest_files(file_changes(thread))
+}
+
+fn latest_files<'a>(
+    changes: impl Iterator<Item = (ItemStatus, &'a FileChange)>,
+) -> Vec<(String, FileChangeKind)> {
+    let mut files = Vec::new();
+    for (_, file) in changes {
+        files.retain(|(p, _)| p != &file.path);
+        files.push((file.path.clone(), file.change));
     }
     files
 }
