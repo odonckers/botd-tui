@@ -2559,7 +2559,7 @@ fn stale_center_click_never_opens_the_new_occupant() {
 }
 
 #[test]
-fn mode_is_below_the_prompt_with_one_cell_of_right_padding() {
+fn mode_chip_includes_both_padding_cells_and_reaches_the_right_edge() {
     for (width, height, right) in [(148, 32, 114), (100, 24, 66), (40, 26, 40), (60, 8, 60)] {
         let mut ui = Ui::new(width, height);
         ui.with_session(&running("example"));
@@ -2571,10 +2571,76 @@ fn mode_is_below_the_prompt_with_one_cell_of_right_padding() {
             assert_eq!(ui.find("Draft").unwrap().1 + 1, y);
             let terminal = ui.terminal();
             let buf = terminal.backend().buffer();
-            let pad = &buf[(right - 1, y)];
-            assert_eq!(pad.symbol(), " ");
-            assert_eq!(pad.bg, Color::Black);
-            assert!(!pad.modifier.contains(ratatui::style::Modifier::REVERSED));
+            assert_eq!(buf[(x - 2, y)].bg, Color::Black);
+            for col in x - 1..right {
+                assert_eq!(buf[(col, y)].bg, Color::DarkGray);
+            }
+            for col in [x - 1, right - 1] {
+                assert_eq!(buf[(col, y)].symbol(), " ");
+            }
         }
+    }
+}
+
+#[test]
+fn task_gap_ignores_taps_and_the_marker_does_not_move_titles() {
+    let mut ui = Ui::new(148, 30);
+    with_bot_tasks(&mut ui);
+    ui.keys("<down><enter>iDraft");
+    let (x, y) = ui.find("Tidy the docs").unwrap();
+    assert!(
+        ui.rows()[usize::from(y - 1)]
+            .chars()
+            .skip(116)
+            .all(|c| c == ' ')
+    );
+    let before = ui.screen();
+    ui.tap(x, y - 1);
+    assert_eq!(before, ui.screen());
+    assert_eq!(ui.effects.len(), 0);
+    ui.keys("<c-x>lj");
+    assert_eq!(ui.find("Tidy the docs"), Some((x, y)));
+    assert!(ui.shows("> ✓ Tidy the docs"));
+    let terminal = ui.terminal();
+    let buf = terminal.backend().buffer();
+    for col in x - 4..x - 4 + 30 {
+        assert_eq!(buf[(col, y)].bg, Color::Black);
+        assert_eq!(buf[(col, y - 1)].bg, Color::Reset);
+    }
+    ui.send(Event::Resize(100, 12));
+    assert!(ui.shows("> ✓ Tidy the docs"), "{}", ui.screen());
+    let (_, short) = ui.find("Tidy the docs").unwrap();
+    assert_ne!(ui.rows()[usize::from(short - 1)].trim(), "");
+    ui.tap_text("Tidy the docs");
+    assert!(ui.shows("> d Details"));
+}
+
+#[test]
+fn session_band_spans_the_row_and_message_gaps_break_the_rule() {
+    let mut ui = Ui::new(148, 26);
+    with_bot_tasks(&mut ui);
+    let mut events = running("Check widths");
+    events.extend(reply("Start here with several words that must run beyond the available line length and wrap safely."));
+    ui.set_thread(&events, vec![]);
+    ui.keys("<down><enter>");
+    let (x, y) = ui.find("Start here").unwrap();
+    let (marker, row) = ui.find("> chief").unwrap();
+    let term = ui.terminal();
+    let buf = term.backend().buffer();
+    assert_eq!(buf[(x - 2, y - 1)].symbol(), " ");
+    for line in [y - 2, y, y + 1] {
+        assert_eq!(buf[(x - 2, line)].symbol(), "│");
+    }
+    for col in marker..marker + 29 {
+        assert_eq!(buf[(col, row)].bg, Color::Black);
+    }
+    ui.shell.mirror.as_mut().unwrap().shell.tasks[2].title = "文書の整理".into();
+    ui.send(Event::Changed);
+    let (end, row) = ui.find("done").unwrap();
+    assert_eq!(end, 147 - 4);
+    let term = ui.terminal();
+    let buf = term.backend().buffer();
+    for (x, s) in (121..131).step_by(2).zip("文書の整理".chars()) {
+        assert_eq!(buf[(x, row)].symbol(), s.to_string());
     }
 }

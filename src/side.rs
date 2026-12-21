@@ -6,7 +6,7 @@ use botd_client::domain::{Attention, DecisionKind, ThreadId, Timestamp};
 use botd_client::protocol::{AgentDecision, Decision, ShellSnapshot};
 use ratatui::Frame;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Padding, Paragraph};
 
@@ -143,21 +143,25 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
     }));
     for (n, decision) in queue.iter().enumerate() {
         let chosen = n == model.side_selected;
-        let style = if focus && chosen {
-            theme::chosen()
-        } else {
-            theme::attention()
-        };
+        let mark = if chosen { "> " } else { "  " };
         if chosen {
             span = (rows.len(), rows.len());
         }
         rows.push(Row {
-            line: Line::styled(clip(&decision.label(shell), width), style),
+            line: theme::list_row(
+                Line::styled(
+                    clip(&decision.label(shell), width.saturating_sub(2)),
+                    theme::attention(),
+                ),
+                chosen,
+                mark,
+                focus,
+            ),
             hit: Some(Hit::Decision(n)),
         });
     }
     let cards = tasks::cards(model, data);
-    let spacious = model.size.1 >= 16;
+    let spacious = model.size.1 >= 14;
     if !cards.is_empty() && model.size.1 >= 10 {
         rows.push(plain(crate::view::section_rule(model.look, width)));
     }
@@ -170,7 +174,12 @@ pub fn rows(model: &Model, data: &Data, width: u16) -> (Vec<Row>, (usize, usize)
         }
         let chosen = queue.len() + n == model.side_selected;
         let start = rows.len();
-        task_rows(&mut rows, model, card, n, width, (focus, chosen));
+        task_rows(&mut rows, model, card, n, width.saturating_sub(2));
+        for (i, row) in rows[start..].iter_mut().enumerate() {
+            let selected = chosen && row.hit == Some(Hit::Card(n));
+            let marker = if selected && i == 0 { "> " } else { "  " };
+            row.line = theme::list_row(std::mem::take(&mut row.line), selected, marker, focus);
+        }
         if chosen {
             span = (start, rows.len() - 1);
         }
@@ -183,26 +192,13 @@ fn plain(line: Line<'static>) -> Row {
 }
 
 /// Keep a task and its optional progress and worker rows together.
-fn task_rows(
-    rows: &mut Vec<Row>,
-    model: &Model,
-    card: &Card,
-    n: usize,
-    width: u16,
-    (focus, chosen): (bool, bool),
-) {
-    let selected = focus && chosen;
+fn task_rows(rows: &mut Vec<Row>, model: &Model, card: &Card, n: usize, width: u16) {
     let (mark, style) = card.state.symbol(model);
     let title = clip(&card.title, width.saturating_sub(2));
-    let title_style = if selected {
-        theme::reversed().patch(bold())
-    } else {
-        bold()
-    };
     let inline = card.doing == card.state.label();
     let mut spans = vec![
         Span::styled(format!("{mark} "), style),
-        Span::styled(title, title_style),
+        Span::styled(title, bold()),
     ];
     let used = text_width(&card.title)
         .saturating_add(2)
@@ -290,8 +286,9 @@ pub fn draw(frame: &mut Frame, model: &Model, data: &Data, area: Rect) {
     let inner = inner(model, data, area);
     let (rows, span) = rows(model, data, inner.width);
     let first = first_row(span, inner.height);
-    let lines: Vec<Line> = rows.into_iter().skip(first).map(|r| r.line).collect();
-    frame.render_widget(Paragraph::new(lines), inner);
+    for (area, row) in inner.rows().zip(rows.into_iter().skip(first)) {
+        frame.render_widget(row.line, area);
+    }
 }
 
 /// The task menu's rows: details, chat, then each thread of the tree.
@@ -351,27 +348,12 @@ pub fn draw_menu(
             ])),
         area,
     );
-    let lines: Vec<Line> = menu(model, &card, inner.width)
-        .into_iter()
-        .enumerate()
-        .map(|(n, (line, _))| {
-            let mut spans = vec![if n == selected {
-                Span::styled("› ", theme::chosen())
-            } else {
-                Span::raw("  ")
-            }];
-            spans.extend(line.spans.into_iter().map(|span| {
-                if n == selected && span.style == Style::new() {
-                    span.style(theme::chosen())
-                } else {
-                    span
-                }
-            }));
-            Line::from(spans)
-        })
-        .collect();
     let first = first_row((selected, selected), inner.height);
-    frame.render_widget(Paragraph::new(lines[first..].to_vec()), inner);
+    let rows = menu(model, &card, inner.width);
+    for (area, (n, (line, _))) in inner.rows().zip(rows.into_iter().enumerate().skip(first)) {
+        let marker = if n == selected { "> " } else { "  " };
+        frame.render_widget(theme::list_row(line, n == selected, marker, true), area);
+    }
 }
 
 pub fn draw_details(

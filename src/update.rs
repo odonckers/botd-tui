@@ -1252,23 +1252,25 @@ fn tap_side(model: &mut Model, data: &Data, side: Rect, (x, y): (u16, u16)) {
     let inner = crate::side::inner(model, data, side);
     let (rows, span) = crate::side::rows(model, data, inner.width);
     let first = crate::side::first_row(span, inner.height);
-    model.focus = Focus::Side;
     if !hit(inner, x, y) {
         return;
     }
     let at = first + usize::from(y - inner.y);
     let decisions = crate::side::queue(data.live_shell()).len();
-    match rows.get(at).and_then(|r| r.hit) {
-        Some(Hit::Decision(n)) => {
+    let Some(target) = rows.get(at).and_then(|r| r.hit) else {
+        return;
+    };
+    model.focus = Focus::Side;
+    match target {
+        Hit::Decision(n) => {
             model.side_selected = n;
             choose(model, Context::Side, data);
         }
-        Some(Hit::Card(n)) => {
+        Hit::Card(n) => {
             model.side_selected = decisions + n;
             choose(model, Context::Side, data);
         }
-        Some(Hit::Open(target)) => open_target(model, target),
-        None => {}
+        Hit::Open(target) => open_target(model, target),
     }
 }
 

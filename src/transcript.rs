@@ -150,6 +150,12 @@ impl Out {
         let mut extra = Vec::new();
         let mut lines = Vec::new();
         for (n, mut line) in std::mem::take(&mut self.lines).into_iter().enumerate() {
+            // Structural gaps are empty lines. Wrapped content, including
+            // explicit blank lines within a message, still has spans.
+            if line.spans.is_empty() {
+                lines.push(line);
+                continue;
+            }
             let mut prefix = Vec::new();
             if let Some((_, time, actor, style)) = speakers.next_if(|(i, ..)| *i == n) {
                 let width = usize::from(crate::view::text_width(&actor));

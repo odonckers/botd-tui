@@ -124,8 +124,31 @@ pub fn tool() -> Style {
     Style::new().fg(Color::Blue).add_modifier(Modifier::BOLD)
 }
 
-/// The row the keys act on in a focused list, as lazygit marks it: the
-/// accent and bold, with no background.
+/// A two-cell gutter independent of the status glyph. The line style
+/// covers trailing cells too, without measuring or padding Unicode labels.
+pub fn list_row(
+    mut line: ratatui::text::Line<'static>,
+    selected: bool,
+    marker: &'static str,
+    focused: bool,
+) -> ratatui::text::Line<'static> {
+    let style = if selected && focused {
+        chosen()
+    } else {
+        bold()
+    };
+    line.spans
+        .insert(0, ratatui::text::Span::styled(marker, style));
+    if selected {
+        line.style = Style::new()
+            .bg(Color::Black)
+            .fg(Color::White)
+            .patch(line.style);
+    }
+    line
+}
+
+/// Accent for the focused pane or action.
 pub fn chosen() -> Style {
     Style::new().fg(ACCENT).add_modifier(Modifier::BOLD)
 }

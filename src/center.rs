@@ -220,9 +220,7 @@ fn lines(model: &Model, data: &Data, area: Rect) -> Vec<Row> {
         } else {
             "  "
         };
-        let style = if selected && p.is_some() {
-            theme::reversed()
-        } else if current {
+        let style = if current {
             theme::chosen()
         } else {
             ratatui::style::Style::default()
@@ -230,7 +228,7 @@ fn lines(model: &Model, data: &Data, area: Rect) -> Vec<Row> {
         let target = Some(Hit::Entry(i, row.pick.clone()));
         let label = view::clip(&row.label, area.width.saturating_sub(2));
         body.push((
-            Line::styled(format!("{mark}{label}"), style),
+            theme::list_row(Line::styled(label, style), selected, mark, p.is_some()),
             target.clone(),
         ));
         if selected {
@@ -242,7 +240,15 @@ fn lines(model: &Model, data: &Data, area: Rect) -> Vec<Row> {
             } else {
                 theme::dim()
             };
-            body.push((Line::styled(format!("  {}", row.detail), style), target));
+            body.push((
+                theme::list_row(
+                    Line::styled(row.detail.clone(), style),
+                    selected,
+                    "  ",
+                    false,
+                ),
+                target,
+            ));
             if selected && height > 1 {
                 end = body.len();
             }
@@ -375,13 +381,18 @@ fn header(model: &Model, area: Rect, dir: &Directory) -> Vec<Row> {
                 (_, _, _, n) => n.to_string(),
             };
             let (mark, style) = if kind == filter {
-                (">", theme::bold())
+                ("> ", theme::bold())
             } else {
-                (" ", theme::dim())
+                ("  ", theme::dim())
             };
             let pad = usize::from(area.width).saturating_sub(2 + name.len() + count.len());
             top.push((
-                Line::styled(format!("{mark} {name}{}{count}", " ".repeat(pad)), style),
+                theme::list_row(
+                    Line::styled(format!("{name}{}{count}", " ".repeat(pad)), style),
+                    kind == filter,
+                    mark,
+                    false,
+                ),
                 Some(Hit::Filter(kind)),
             ));
         }

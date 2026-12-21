@@ -1001,16 +1001,25 @@ fn mode_line(frame: &mut Frame, model: &Model, area: Rect, mode: Mode) {
             Mode::Visual { lines: true, .. } => Badge::VisualLine,
         }
     };
-    let label = badge.label().trim();
+    let label = badge.label();
     let width = text_width(label);
-    if width + 2 > area.width {
+    if width > area.width {
         return;
     }
-    // The last cell stays in the input background, outside the badge.
+    // Both edge cells are part of the chip, including the final column.
     let y = area.bottom() - 1;
-    let x = area.right() - width - 1;
+    let x = area.right() - width;
     frame.render_widget(
-        Span::styled(label, badge.style()),
+        Span::styled(
+            label,
+            if model.look.color {
+                bold()
+                    .bg(ratatui::style::Color::DarkGray)
+                    .fg(ratatui::style::Color::White)
+            } else {
+                theme::reversed().patch(bold())
+            },
+        ),
         Rect::new(x, y, width, 1),
     );
     let keys = pending_keys(model);
