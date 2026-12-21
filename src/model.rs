@@ -13,6 +13,7 @@ use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use crate::tasks::{CardId, Target};
 use crate::theme::Look;
 use crate::tools::{Folder, Launch, ToolKind, Tools};
+use crate::{OutputBody, OutputRequest};
 
 /// Where the main pane is.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -54,6 +55,11 @@ pub enum Mode {
 /// What floats over the panes, taking keys first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
+    Output {
+        request: OutputRequest,
+        body: OutputBody,
+        scroll: u16,
+    },
     Picker(Picker),
     Help {
         scroll: u16,
@@ -149,6 +155,9 @@ pub struct Model {
     pub overlay: Option<Overlay>,
     /// Lines scrolled up from the end of the transcript. 0 follows it.
     pub scroll: u16,
+    pub(crate) output_attempt: u64,
+    /// Show available command and tool text in full for this conversation.
+    pub(crate) expanded_output: Option<ThreadId>,
     /// The selected decision or task in the task pane, decisions first.
     pub side_selected: usize,
     /// How many decisions the pane listed last, so the selection can
@@ -192,6 +201,10 @@ pub struct Model {
 }
 
 impl Model {
+    pub(crate) fn output_expanded(&self) -> bool {
+        self.expanded_output.is_some() && self.expanded_output == self.thread()
+    }
+
     /// The model at startup: the picker open over an empty screen.
     pub fn new(home: String, size: (u16, u16)) -> Self {
         Self {
@@ -200,6 +213,8 @@ impl Model {
             focus: Focus::Transcript,
             overlay: Some(Overlay::Picker(Picker::default())),
             scroll: 0,
+            output_attempt: 0,
+            expanded_output: None,
             side_selected: 0,
             seen_decisions: None,
             answering: None,
@@ -255,6 +270,7 @@ impl Model {
 /// What the runtime feeds the update function.
 #[derive(Clone, Debug)]
 pub enum Event {
+    Output(OutputRequest, OutputBody),
     Key(KeyEvent),
     Mouse(MouseEvent),
     Paste(String),
@@ -292,6 +308,7 @@ pub enum Event {
 /// What the update function asks the runtime to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Effect {
+    FetchOutput(OutputRequest),
     Send {
         thread: ThreadId,
         command: Command,

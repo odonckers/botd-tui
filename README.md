@@ -24,6 +24,14 @@ Private results stay in the conversation. Internal bots are unavailable. An olde
 
 On direct Kitty terminals, supported contacts show a small icon beside their address. Choose `animate` for motion while focused. Unknown icons, reduced motion (`REDUCE_MOTION`), disabled color, SSH, multiplexers and other terminals use initials. Very narrow panes prioritize the address. Only bundled icons are rendered.
 
+## Tool output
+
+With the conversation focused, press `Ctrl+O` or tap **output** to expand the available command and tool text. Use `j` and `k` to scroll. Press `Ctrl+O` again or tap **fold** to return to two-row previews. Commands show the end of the log and other tools show the beginning. “Output omitted” means the server left the body out of the current view. Expanding the conversation does not fetch it.
+
+Tap **output omitted** under a command or tool to inspect that item. Press `o` or tap **omitted** in the options bar to inspect the newest one. Use `[` and `]` to move between older and newer items. Only **fetch** or Enter requests the selected body. Use **retry** or Enter after an error. Scroll with `j`, `k`, `gg`, `G` or the wheel. Esc closes the details. Changing items or closing the view discards the text.
+
+The view shows up to 16 KiB of command text, tool strings or text blocks. The server may omit a result entirely or refuse a body too large for one frame. The view needs a live thread and a connection with read access.
+
 ## Configuration
 
 botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` when `XDG_CONFIG_HOME` is not set). Every key is optional, and a key botui does not know is an error. Which daemon to reach is botd's `[hosts]`, in botd's own configuration.

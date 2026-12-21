@@ -32,13 +32,14 @@ pub enum Context {
     Task,
     /// A task's or a thread's details.
     Details,
+    Output,
     Picker,
     Help,
 }
 
 impl Context {
     /// Every context, in the order the key help lists them.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::Global,
         Self::Always,
         Self::Panes,
@@ -52,6 +53,7 @@ impl Context {
         Self::Side,
         Self::Task,
         Self::Details,
+        Self::Output,
         Self::Picker,
         Self::Help,
     ];
@@ -71,6 +73,7 @@ impl Context {
             Self::Side => "Task pane",
             Self::Task => "Task menu",
             Self::Details => "Details",
+            Self::Output => "Omitted output",
             Self::Picker => "Picker",
             Self::Help => "Keys",
         }
@@ -92,6 +95,7 @@ impl Context {
             Self::Side => "side",
             Self::Task => "task",
             Self::Details => "details",
+            Self::Output => "output",
             Self::Picker => "picker",
             Self::Help => "help",
         }
@@ -162,6 +166,11 @@ pub enum Action {
     HalfUp,
     Top,
     Bottom,
+    InspectOutput,
+    OlderOutput,
+    NewerOutput,
+    FetchOutput,
+    ToggleOutput,
     Compose,
     Send,
     Newline,
@@ -329,6 +338,8 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Transcript, A::HalfUp, "half_up", Any(&[ctrl('u'), code(KeyCode::PageUp)]), None, "Scroll up half a screen."),
     spec(C::Transcript, A::Top, "top", Twice('g'), None, "Go to the start of the conversation."),
     spec(C::Transcript, A::Bottom, "bottom", Any(&[ch('G'), code(KeyCode::End)]), None, "Go to the end and follow it."),
+    spec(C::Transcript, A::InspectOutput, "inspect_output", Any(&[ch('o')]), Some("omitted"), "Inspect omitted output, newest item first."),
+    spec(C::Transcript, A::ToggleOutput, "toggle_output", Any(&[ctrl('o')]), Some("output"), "Expand or fold available command and tool output."),
     spec(C::Transcript, A::Compose, "compose", Any(&[ch('i'), ch('a'), code(ENTER)]), Some("write"), "Write a message."),
 
     spec(C::ComposerInsert, A::Send, "send", Any(&[code(ENTER)]), Some("send"), "Send the message, or answer the open question with it."),
@@ -424,6 +435,14 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Task, A::Details, "details", Any(&[ch('d')]), Some("details"), "Show what the task is doing."),
     spec(C::Task, A::Chat, "chat", Any(&[ch('c')]), Some("chat"), "Open the task's chat."),
     spec(C::Task, A::Close, "close", Any(&[code(ESC), ch('q'), ch('h')]), Some("close"), "Close the menu."),
+    spec(C::Output, A::FetchOutput, "fetch_output", Any(&[code(ENTER)]), Some("fetch"), "Fetch this item's output or retry."),
+    spec(C::Output, A::OlderOutput, "older_output", Any(&[ch('[')]), Some("older"), "Inspect the previous omitted item."),
+    spec(C::Output, A::NewerOutput, "newer_output", Any(&[ch(']')]), Some("newer"), "Inspect the next omitted item."),
+    spec(C::Output, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
+    spec(C::Output, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
+    spec(C::Output, A::Top, "top", Twice('g'), None, "Go to the top."),
+    spec(C::Output, A::Bottom, "bottom", Any(&[ch('G')]), None, "Go to the end."),
+    spec(C::Output, A::Close, "close", Any(&[code(ESC), ch('q'), ch('h')]), Some("close"), "Close the details."),
     spec(C::Details, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Details, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
     spec(C::Details, A::Top, "top", Twice('g'), None, "Go to the top."),

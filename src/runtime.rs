@@ -717,6 +717,16 @@ fn perform(
     let client = client.clone();
     let events = events.clone();
     match effect {
+        Effect::FetchOutput(request) => {
+            tokio::spawn(async move {
+                let read = client.item_output(request.thread, request.item);
+                let body = match tokio::time::timeout(Duration::from_secs(30), read).await {
+                    Ok(reply) => crate::OutputBody::received(reply),
+                    Err(_) => crate::OutputBody::Failed("Output request timed out"),
+                };
+                let _ = events.send(Event::Output(request, body));
+            });
+        }
         Effect::Send { thread, command } => {
             let opened = opened.cloned();
             tokio::spawn(async move {

@@ -1869,3 +1869,376 @@ fn a_task_card_says_what_it_waits_on() {
     assert!(ui.shows("waits to finish on Fix"), "{}", ui.screen());
     assert!(ui.shows("running the tests"), "{}", ui.screen());
 }
+
+#[test]
+fn command_output_folds_and_settles_once_after_replay() {
+    use botd_client::domain::{DeltaChannel, ItemResult};
+    for width in [40, 120] {
+        let mut ui = Ui::new(width, 28);
+        let item = ItemId::from_u128(3);
+        let mut events = running("Check the example");
+        events.push(ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item,
+            content: HarnessContent::Command {
+                command: "cargo test".into(),
+            },
+            outcome: None,
+        });
+        ui.with_session(&events);
+        ui.keys("<down><enter>");
+        let live = Streaming {
+            turn: TURN,
+            item,
+            channel: DeltaChannel::CommandOutput,
+            text: "building example".into(),
+        };
+        ui.set_thread(&events, vec![live]);
+        assert!(ui.shows("building example"));
+        assert!(ui.shows("… $ cargo test"));
+        ui.thread.as_mut().unwrap().sync = SyncState::Stale;
+        ui.send(Event::Changed);
+        ui.set_thread(&events, vec![]);
+        assert!(ui.shows("… $ cargo test"));
+        assert!(!ui.shows("building example"));
+
+        events.push(ThreadEvent::ItemClosed {
+            turn: TURN,
+            item,
+            outcome: ItemOutcome {
+                status: ClosedStatus::Completed,
+                result: Some(ItemResult::Command {
+                    output: format!("details\n{}\n1 passed", "界".repeat(500)),
+                    exit_code: Some(0),
+                }),
+            },
+        });
+        events.extend(reply("The example passed."));
+        ui.set_thread(&events, vec![]);
+        let screen = ui.screen();
+        assert_eq!(screen.matches("$ cargo test").count(), 1, "{screen}");
+        assert!(screen.contains("● $ cargo test"), "{screen}");
+        assert!(screen.contains("1 passed") && screen.contains("The example passed."));
+        assert!(!screen.contains("details"));
+        ui.keys("<c-o>gg");
+        assert!(ui.shows("details"), "{}", ui.screen());
+        ui.tap_text("fold");
+        assert!(ui.shows("The example passed."), "{}", ui.screen());
+        assert!(!ui.shows("details"));
+    }
+}
+
+#[test]
+fn tool_error_survives_a_snapshot_without_its_body() {
+    use botd_client::domain::ItemResult;
+    let mut ui = Ui::new(40, 24);
+    let item = ItemId::from_u128(3);
+    let events = |output| {
+        let mut events = running("Check the notes");
+        events.push(ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item,
+            content: HarnessContent::Tool {
+                name: "Read".into(),
+                input: serde_json::json!({"path":"notes.md","extra":"hidden"}),
+            },
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Failed,
+                result: Some(ItemResult::Tool {
+                    output,
+                    is_error: true,
+                }),
+            }),
+        });
+        events
+    };
+    ui.with_session(&events(serde_json::json!([{"text":"missing file"}])));
+    ui.keys("<down><enter>");
+    assert!(ui.shows("✗ Read notes.md"));
+    assert!(ui.shows("error") && ui.shows("missing file"));
+    assert!(!ui.shows("hidden"));
+    ui.replace_thread(&events(serde_json::Value::Null), vec![]);
+    ui.thread
+        .as_mut()
+        .unwrap()
+        .mirror
+        .as_mut()
+        .unwrap()
+        .elided
+        .insert(item);
+    ui.send(Event::Changed);
+    assert!(ui.shows("output omitted"), "{}", ui.screen());
+    assert!(ui.shows("error") && !ui.shows("null"));
+}
+
+#[test]
+fn folded_tools_keep_the_target_and_the_pending_question_visible() {
+    let mut ui = Ui::new(40, 22);
+    let mut events = running("Check the notes");
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: ItemId::from_u128(3),
+        content: HarnessContent::Tool {
+            name: "reader".repeat(12),
+            input: serde_json::json!({"path":"notes.md"}),
+        },
+        outcome: Some(ItemOutcome {
+            status: ClosedStatus::Completed,
+            result: Some(botd_client::domain::ItemResult::Tool {
+                output: serde_json::json!("title\nintro\nbody\nfooter"),
+                is_error: false,
+            }),
+        }),
+    });
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("notes.md") && ui.shows("title") && !ui.shows("footer"));
+    assert!(ui.shows("Allow this command?"), "{}", ui.screen());
+    ui.tap_text("output");
+    assert!(ui.shows("footer") && ui.shows("Allow this command?"));
+}
+
+fn omitted(width: u16) -> Ui {
+    use botd_client::domain::ItemResult;
+    let mut ui = Ui::new(width, 22);
+    let mut events = running("Check the example");
+    for (n, name) in [(3, "alpha.md"), (4, "beta.md")] {
+        events.push(ThreadEvent::ItemRecorded {
+            turn: TURN,
+            item: ItemId::from_u128(n),
+            content: HarnessContent::Tool {
+                name: "Read".into(),
+                input: serde_json::json!({"path":name}),
+            },
+            outcome: Some(ItemOutcome {
+                status: ClosedStatus::Completed,
+                result: Some(ItemResult::Tool {
+                    output: serde_json::Value::Null,
+                    is_error: false,
+                }),
+            }),
+        });
+    }
+    events.extend(reply("Both checked."));
+    ui.with_session(&events);
+    ui.shell.mirror.as_mut().unwrap().shell.threads[0].status = ThreadStatus::Idle;
+    ui.thread
+        .as_mut()
+        .unwrap()
+        .mirror
+        .as_mut()
+        .unwrap()
+        .elided
+        .extend([ItemId::from_u128(3), ItemId::from_u128(4)]);
+    ui.keys("<down><enter>");
+    ui.effects.clear();
+    ui
+}
+
+#[test]
+fn omitted_output_is_only_fetched_on_request() {
+    for width in [40, 120] {
+        let mut ui = omitted(width);
+        ui.keys("kG<c-o>o[");
+        assert_eq!(ui.effects, Vec::<Effect>::new());
+        assert!(
+            ui.shows("Read alpha.md") && ui.shows("fetch"),
+            "{}",
+            ui.screen()
+        );
+        ui.tap_text("fetch");
+        assert!(ui.shows("Loading"), "{}", ui.screen());
+        ui.keys("<enter>");
+        assert_eq!(ui.effects.len(), 1);
+    }
+}
+
+fn fetch(ui: &mut Ui) -> botd_tui::OutputRequest {
+    ui.keys("<enter>");
+    let [Effect::FetchOutput(key)] = ui.effects.as_slice() else {
+        panic!("{}", ui.screen())
+    };
+    let key = *key;
+    ui.effects.clear();
+    key
+}
+
+#[test]
+fn a_late_answer_cannot_replace_a_different_selection_or_another_attempt() {
+    use botd_tui::OutputBody;
+    let mut ui = omitted(40);
+    ui.keys("o");
+    let beta = fetch(&mut ui);
+    assert_eq!(beta.item, ItemId::from_u128(4));
+    ui.keys("[");
+    let alpha = fetch(&mut ui);
+    assert_eq!((alpha.thread, alpha.item), (THREAD, ItemId::from_u128(3)));
+    ui.send(Event::Output(beta, OutputBody::Text("wrong item".into())));
+    assert!(ui.shows("Loading") && !ui.shows("wrong item"));
+    ui.keys("<esc>o[");
+    let again = fetch(&mut ui);
+    ui.send(Event::Output(alpha, OutputBody::Text("old answer".into())));
+    assert!(ui.shows("Loading") && !ui.shows("old answer"));
+    ui.send(Event::Output(
+        again,
+        OutputBody::Text("current answer".into()),
+    ));
+    assert!(ui.shows("current answer"));
+    ui.keys("]");
+    assert!(!ui.shows("current answer"));
+    let pending = fetch(&mut ui);
+    ui.model.screen = Screen::Thread(OTHER);
+    ui.send(Event::Output(
+        pending,
+        OutputBody::Text("wrong thread".into()),
+    ));
+    assert!(ui.model.overlay.is_none() && !ui.shows("wrong thread"));
+}
+
+#[test]
+fn output_errors_are_local_and_retry_is_explicit() {
+    use botd_client::{CommandError, protocol::ErrorCode};
+    use botd_tui::OutputBody;
+    let mut ui = omitted(40);
+    ui.keys("o");
+    for (message, reply) in [
+        ("Output unavailable", Ok(None)),
+        (
+            "Access refused",
+            Err(CommandError::Server {
+                code: ErrorCode::Forbidden,
+                message: "private".into(),
+            }),
+        ),
+        (
+            "Output exceeds server limit",
+            Err(CommandError::Server {
+                code: ErrorCode::TooLarge,
+                message: "private".into(),
+            }),
+        ),
+        ("Could not load output", Err(CommandError::OutcomeUnknown)),
+    ] {
+        let request = fetch(&mut ui);
+        ui.send(Event::Output(request, OutputBody::received(reply)));
+        assert!(
+            ui.shows(message) && ui.shows("retry") && !ui.shows("private"),
+            "{}",
+            ui.screen()
+        );
+        assert_eq!(ui.effects, Vec::<Effect>::new());
+    }
+    let key = fetch(&mut ui);
+    let result = botd_client::domain::ItemResult::Tool {
+        output: serde_json::json!([{"type":"thinking","text":"private"},{"type":"text","text":format!("hello\u{1b}\u{7}world\n{}end","界".repeat(9000))}]),
+        is_error: false,
+    };
+    ui.send(Event::Output(key, OutputBody::received(Ok(Some(result)))));
+    assert!(
+        ui.shows("hello  world") && !ui.shows("private"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("G");
+    assert!(ui.shows("output truncated") && !ui.shows("end"));
+    ui.keys("gg");
+    assert!(ui.shows("hello  world"));
+    ui.keys("<esc>");
+    assert!(!ui.shows("hello  world"));
+}
+
+#[test]
+fn output_requires_a_live_reader_and_does_not_survive_a_log_change() {
+    let mut ui = omitted(120);
+    let connected = |role, log| Status::Connected {
+        server: "demo".into(),
+        log_id: LogId::from_u128(log),
+        role,
+    };
+    for role in [Role::Agent, Role::Unknown] {
+        ui.status = connected(role, 1);
+        ui.keys("o");
+        assert!(ui.model.overlay.is_none());
+    }
+    ui.status = connected(Role::Observer, 1);
+    ui.thread.as_mut().unwrap().sync = SyncState::Stale;
+    ui.keys("o");
+    assert!(ui.model.overlay.is_none());
+    ui.thread.as_mut().unwrap().sync = SyncState::Live;
+    ui.keys("o");
+    let key = fetch(&mut ui);
+    ui.status = connected(Role::Operator, 2);
+    ui.send(Event::Output(
+        key,
+        botd_tui::OutputBody::Text("old log".into()),
+    ));
+    assert!(ui.model.overlay.is_none() && !ui.shows("old log"));
+}
+
+#[test]
+fn a_tap_identifies_the_omitted_card_without_reading_it() {
+    let mut ui = omitted(40);
+    let (row, line) = ui
+        .rows()
+        .into_iter()
+        .enumerate()
+        .find(|(_, line)| line.contains("output omitted"))
+        .unwrap();
+    ui.tap(6, u16::try_from(row).unwrap());
+    assert!(
+        ui.shows("Read alpha.md") && ui.shows("fetch"),
+        "{line}\n{}",
+        ui.screen()
+    );
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert_eq!(fetch(&mut ui).item, ItemId::from_u128(3));
+}
+
+#[test]
+fn a_command_in_another_thread_cannot_receive_an_old_tool_answer() {
+    use botd_client::domain::ItemResult;
+    use botd_tui::OutputBody;
+    let mut ui = omitted(120);
+    ui.keys("o");
+    let pending = fetch(&mut ui);
+    ui.keys("<esc>");
+    ui.model.screen = Screen::Thread(OTHER);
+    let mut stream = ThreadStream::new(OTHER);
+    let mut events = running("Run the example");
+    events.push(ThreadEvent::ItemRecorded {
+        turn: TURN,
+        item: pending.item,
+        content: HarnessContent::Command {
+            command: "cargo test".into(),
+        },
+        outcome: Some(ItemOutcome {
+            status: ClosedStatus::Completed,
+            result: Some(ItemResult::Command {
+                output: String::new(),
+                exit_code: Some(0),
+            }),
+        }),
+    });
+    for event in &events {
+        stream.apply(event, Timestamp(0)).unwrap();
+    }
+    ui.thread.as_mut().unwrap().mirror.as_mut().unwrap().stream = stream;
+    ui.send(Event::Changed);
+    ui.keys("o");
+    let command = fetch(&mut ui);
+    assert_eq!((command.thread, command.item), (OTHER, pending.item));
+    ui.send(Event::Output(
+        pending,
+        OutputBody::Text("old thread".into()),
+    ));
+    assert!(ui.shows("Loading") && !ui.shows("old thread"));
+    ui.send(Event::Output(
+        command,
+        OutputBody::received(Ok(Some(ItemResult::Command {
+            output: "2 passed".into(),
+            exit_code: Some(0),
+        }))),
+    ));
+    assert!(ui.shows("2 passed") && ui.shows("$ cargo test"));
+}

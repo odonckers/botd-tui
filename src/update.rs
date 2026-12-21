@@ -35,6 +35,7 @@ pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
         Some(Overlay::Picker(_)) => vec![Context::Picker],
         Some(Overlay::Help { .. }) => vec![Context::Help],
         Some(Overlay::Task { .. }) => vec![Context::Task],
+        Some(Overlay::Output { .. }) => vec![Context::Output],
         Some(Overlay::Details { .. }) => vec![Context::Details],
         None => match model.focus {
             Focus::Transcript => {
@@ -84,6 +85,15 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
         model.directory.problem = None;
     }
     let effects = match event {
+        Event::Output(key, result) => {
+            if let Some(Overlay::Output { request, body, .. }) = &mut model.overlay
+                && *request == key
+                && *body == crate::OutputBody::Loading
+            {
+                *body = result;
+            }
+            Vec::new()
+        }
         Event::Resize(width, height) => {
             model.size = (width, height);
             Vec::new()
@@ -159,6 +169,12 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
         Event::Changed | Event::Key(_) | Event::Focus(_) => Vec::new(),
         Event::Mouse(mouse) => pointer(model, mouse, data),
     };
+    settle_directory(model, contacts);
+    settle(model, data);
+    effects
+}
+
+fn settle_directory(model: &mut Model, contacts: bool) {
     if contacts != model.in_contacts() {
         model.directory.intent = None;
         model.directory.problem = None;
@@ -172,8 +188,6 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
     {
         model.directory.opened = None;
     }
-    settle(model, data);
-    effects
 }
 
 fn restore(model: &mut Model, thread: ThreadId, text: String) {
@@ -195,6 +209,11 @@ fn restore(model: &mut Model, thread: ThreadId, text: String) {
 /// Keeps focus, selections and scroll within what is on screen, and
 /// notes the request the next frame draws.
 fn settle(model: &mut Model, data: &Data) {
+    if let Some(Overlay::Output { request, .. }) = model.overlay
+        && crate::output::selected(model, data, request).is_none()
+    {
+        model.overlay = None;
+    }
     see_request(model, data);
     if matches!(model.focus, Focus::Composer(_)) && model.draft_key().is_none() {
         model.focus = Focus::Transcript;
@@ -473,6 +492,26 @@ fn open_tool(model: &mut Model, data: &Data, kind: ToolKind) -> Vec<Effect> {
     Vec::new()
 }
 
+fn toggle_side(model: &mut Model) {
+    model.side_toggled = !model.side_toggled;
+    if view::side_visible(model) && !view::is_wide(model) {
+        model.focus = Focus::Side;
+    }
+}
+
+fn toggle_output(model: &mut Model, data: &Data) {
+    if !data.mirror(model).is_some_and(transcript::has_output) {
+        return;
+    }
+    model.expanded_output = if model.output_expanded() {
+        None
+    } else {
+        model.thread()
+    };
+    let layout = view::layout(model, data);
+    model.scroll = model.scroll.min(view::max_scroll(model, data, &layout));
+}
+
 fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<Effect> {
     let typed = model.vim.count.take();
     let count = typed.unwrap_or(1);
@@ -495,12 +534,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         }
         Action::Tool(kind) => return open_tool(model, data, kind),
         Action::NewTab => return new_tab(model, data),
-        Action::ToggleSide => {
-            model.side_toggled = !model.side_toggled;
-            if view::side_visible(model) && !view::is_wide(model) {
-                model.focus = Focus::Side;
-            }
-        }
+        Action::ToggleSide => toggle_side(model),
         Action::FocusNext => focus_next(model),
         Action::Interrupt | Action::Answer(_) => return request_action(model, action, data),
         Action::Down | Action::Up | Action::Top | Action::Bottom => {
@@ -518,6 +552,12 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
                 .saturating_add(half.saturating_mul(count16))
                 .min(max);
         }
+        Action::InspectOutput | Action::FetchOutput | Action::OlderOutput | Action::NewerOutput => {
+            return crate::output::act(model, data, action)
+                .into_iter()
+                .collect();
+        }
+        Action::ToggleOutput => toggle_output(model, data),
         Action::Compose => insert_mode(model),
         Action::Send => return send(model, data),
         Action::Leave => {
@@ -631,6 +671,15 @@ fn movement(
             let len = menu_len(model, data);
             if let Some(Overlay::Task { selected, .. }) = &mut model.overlay {
                 *selected = step(*selected, len);
+            }
+        }
+        Context::Output => {
+            if let Some(Overlay::Output { body, scroll, .. }) = &mut model.overlay {
+                let len = body
+                    .lines(layout.overlay_rows.width)
+                    .len()
+                    .saturating_sub(usize::from(layout.overlay_rows.height));
+                *scroll = u16::try_from(step(usize::from(*scroll), len + 1)).unwrap_or(u16::MAX);
             }
         }
         Context::Details => {
@@ -749,7 +798,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
-        Effect::Tool(_) | Effect::NewTab(_) => None,
+        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) => None,
     } {
         model.drafts.remove(&key);
     }
@@ -1004,6 +1053,7 @@ fn details_thread(model: &Model, data: &Data, target: Target) -> Option<ThreadId
 }
 
 pub(crate) fn open(model: &mut Model, pick: Pick) {
+    model.expanded_output = None;
     model.scroll = 0;
     model.answering = None;
     model.vim = crate::model::Vim::default();
@@ -1029,6 +1079,15 @@ pub(crate) fn open(model: &mut Model, pick: Pick) {
 
 fn hit(rect: Rect, x: u16, y: u16) -> bool {
     rect.contains(Position::new(x, y))
+}
+
+fn tap_transcript(model: &mut Model, data: &Data, area: Rect, x: u16, y: u16) {
+    model.focus = Focus::Transcript;
+    if hit(area, x, y)
+        && let Some(id) = view::omitted_at(model, data, area, y)
+    {
+        crate::output::open(model, data, id);
+    }
 }
 
 fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
@@ -1092,19 +1151,21 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
             } else if hit(layout.composer_box, x, y) {
                 insert_mode(model);
             } else if hit(layout.transcript_box, x, y) {
-                model.focus = Focus::Transcript;
+                tap_transcript(model, data, layout.transcript, x, y);
             }
         }
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
             let up = mouse.kind == MouseEventKind::ScrollUp;
+            let action = if up { Action::Up } else { Action::Down };
             match &mut model.overlay {
                 Some(Overlay::Picker(_)) => {
-                    let action = if up { Action::Up } else { Action::Down };
                     movement(model, Context::Picker, action, 1, data, &layout);
                 }
                 Some(Overlay::Task { .. }) => {
-                    let action = if up { Action::Up } else { Action::Down };
                     movement(model, Context::Task, action, 1, data, &layout);
+                }
+                Some(Overlay::Output { .. }) => {
+                    movement(model, Context::Output, action, WHEEL.into(), data, &layout);
                 }
                 Some(Overlay::Help { scroll } | Overlay::Details { scroll, .. }) => {
                     *scroll = if up {
