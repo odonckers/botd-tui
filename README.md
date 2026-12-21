@@ -1,18 +1,32 @@
-# botd-tui
+# botui
 
-`botui`, the terminal client for [botd](https://github.com/odonckers/botd): a focused ratatui front end with vim motions. It is built only on botd's Rust client package, [`botd-client`](https://crates.io/crates/botd-client), so it doubles as an example of writing a front end for botd.
+`botui` is the terminal client for [botd](https://github.com/odonckers/botd). Follow one conversation, switch sessions with the picker and answer pending requests without leaving the terminal.
+
+## Try it from source
+
+From this checkout with Rust 1.99.1, check the available commands without connecting to a daemon.
+
+```sh
+cargo run --locked --bin botui -- --help
+```
+
+[Install botd](https://botd.sh/install) for a live session. Run `cargo run --locked --bin botui` from this checkout or use the following commands with `botui` on your `PATH`. Press `?` for keyboard help. Use a unique ID prefix from [`botd sessions`](https://botd.sh/commands#botd-sessions) when attaching to a session.
 
 ## Use
 
 ```sh
 botui                     # the default bot, or the picker when there is none
 botui attach chief        # a bot's standing thread
-botui attach --session 01J   # a session, by id or a unique prefix
+botui attach --session 019ac42e  # replace with a session ID or unique prefix
 botui --host nas          # a daemon from botd's [hosts]
 botui --host nas attach helper@home  # exact address on the selected daemon
 ```
 
-botui starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
+## Daemon compatibility
+
+This checkout pins [botd-client](https://github.com/odonckers/botd/tree/main/crates/botd-client) in [Cargo.toml](./Cargo.toml). Directory support depends on the [connected daemon](https://botd.sh/specs/wire/contacts).
+
+`botui` starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
 
 ## Contacts
 
@@ -60,16 +74,18 @@ skip_when_visible = true   # tell the server which thread is on screen
 
 ## How botui uses botd-client
 
-`src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
+`src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. See [Write a front end](https://botd.sh/protocols/front-end) for the protocol. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
 
 1. Pick a host from botd's `[hosts]` with `Host::pick`, and connect with `Client::connect`, naming botd as the autostart command for a socket route.
 2. Wait for the first shell snapshot with `client.subscribe_shell()`. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
 3. Subscribe to the thread on screen with `client.subscribe_thread`, which keeps a `ThreadMirror` of it up to date. Paired contacts use `subscribe_contact` and wait for a live mirror.
 4. Send what the person does as commands (`thread_command`, `project_command`), each under a fresh `command_id()`.
 
-## Develop
+<a id="develop"></a>
 
-See `AGENTS.md` for the rules and commands. Commits follow Conventional Commits.
+## Contributing
+
+See [AGENTS.md](./AGENTS.md) for the development workflow and checks. Commits follow [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/).
 
 ### Checking local startup on Linux
 
@@ -81,3 +97,7 @@ python3 tests/cold_start.py target/debug/botui /path/to/v0.2.0/botd --legacy
 ```
 
 Each run uses a temporary home and XDG directories, opens the sessions picker twice, checks for one launch and stops its own daemon.
+
+## License
+
+[MIT](./LICENSE).
