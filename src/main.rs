@@ -89,7 +89,6 @@ fn botd_config(paths: &XdgPaths) -> Result<botd_config::Config, String> {
         project_root: None,
         env: &env,
         flags: &[],
-        key_names: None,
     })
     .map(|effective| effective.config)
     .map_err(|e| e.to_string())
