@@ -1,18 +1,23 @@
 //! The update function: the model and one event in, the next model and
 //! the effects to perform out. It does no I/O.
 
+use std::collections::hash_map::Entry;
+
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::{Position, Rect};
 
-use botd_client::domain::{DecisionAnswer, DecisionId, DecisionKind, ThreadId};
+use botd_client::domain::{
+    DecisionAnswer, DecisionId, DecisionKind, RequestDetails, RequestId, ThreadId,
+};
 use botd_client::protocol::AgentDecision;
 
 use crate::action::{self, Action, Context, Match, Motion};
 use crate::edit;
 use crate::model::{
     Command, Data, Draft, DraftKey, Effect, Event, Focus, Host, List, Mode, Model, Overlay, Screen,
+    Submission,
 };
 use crate::side::{Hit, MenuPick, Queued};
 use crate::tasks::{Card, CardId, Target};
@@ -115,25 +120,23 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             }
             Vec::new()
         }
+        Event::AnswerFailed {
+            thread,
+            request,
+            unknown,
+            reason,
+        } => {
+            answer_failed(model, thread, request, unknown);
+            model.notice = Some(reason);
+            vec![]
+        }
         Event::ContactLost {
+            request,
             thread,
             reason,
             text,
         } => {
-            if model
-                .directory
-                .opened
-                .as_ref()
-                .is_some_and(|o| o.thread == thread)
-            {
-                model.directory = crate::contacts::Directory::default();
-                model.screen = Screen::Empty;
-                model.overlay = None;
-                show_picker(model, Action::Contacts, data);
-            }
-            if let Some(text) = text {
-                restore(model, thread, text);
-            }
+            contact_lost(model, data, thread, request, text);
             model.notice = Some(reason);
             vec![]
         }
@@ -182,6 +185,42 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
     settle_directory(model, contacts);
     settle(model, data);
     effects
+}
+
+fn answer_failed(model: &mut Model, thread: ThreadId, request: RequestId, unknown: bool) {
+    if let Entry::Occupied(mut pending) = model.submissions.entry((thread, request)) {
+        if unknown {
+            pending.insert(Submission::Unknown);
+        } else {
+            pending.remove();
+        }
+    }
+}
+
+fn contact_lost(
+    model: &mut Model,
+    data: &Data,
+    thread: ThreadId,
+    request: Option<RequestId>,
+    text: Option<String>,
+) {
+    if let Some(request) = request {
+        model.submissions.remove(&(thread, request));
+    }
+    if model
+        .directory
+        .opened
+        .as_ref()
+        .is_some_and(|o| o.thread == thread)
+    {
+        model.directory = crate::contacts::Directory::default();
+        model.screen = Screen::Empty;
+        model.overlay = None;
+        show_picker(model, Action::Contacts, data);
+    }
+    if let Some(text) = text {
+        restore(model, thread, text);
+    }
 }
 
 fn settle_directory(model: &mut Model, contacts: bool) {
@@ -286,6 +325,17 @@ fn settle(model: &mut Model, data: &Data) {
 /// A request that just opened takes the keys from an empty composer, so
 /// the number keys answer it.
 fn see_request(model: &mut Model, data: &Data) {
+    if !model.submissions.is_empty()
+        && let Some(mirror) = data.mirror(model)
+        && let Some(thread) = mirror.stream.thread()
+    {
+        model.submissions.retain(|(id, request), _| {
+            *id != thread.id()
+                || thread
+                    .request(*request)
+                    .is_none_or(botd_client::domain::Request::is_open)
+        });
+    }
     let open = open_request(model, data).map(botd_client::domain::Request::id);
     if open.is_some() && open != model.seen_request {
         let empty = model.draft().is_none_or(|d| d.text.is_empty());
@@ -333,6 +383,13 @@ fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
         };
         match action::lookup(context, key, pending) {
             Match::Action(action) => {
+                if key.kind == KeyEventKind::Repeat
+                    && matches!(action, Action::Answer(_))
+                    && let Some(request) = open_request(model, data)
+                    && matches!(request.details(), RequestDetails::Approval { .. })
+                {
+                    return vec![];
+                }
                 if context == Context::Panes {
                     model.panes = false;
                     if !crate::leader::allowed(model, data, action) {
@@ -644,7 +701,7 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
 }
 
 /// Interrupting the running turn, or answering the open request.
-fn request_action(model: &Model, action: Action, data: &Data) -> Vec<Effect> {
+fn request_action(model: &mut Model, action: Action, data: &Data) -> Vec<Effect> {
     let Some(thread) = model.thread() else {
         return Vec::new();
     };
@@ -655,9 +712,16 @@ fn request_action(model: &Model, action: Action, data: &Data) -> Vec<Effect> {
             .and_then(|t| t.in_flight_turn())
             .map(|t| Command::Interrupt(t.id())),
         Action::Answer(n) => answerable_request(model, data).and_then(|request| {
+            let answer = transcript::choose(request.details(), n)?;
+            if matches!(request.details(), RequestDetails::Approval { .. }) {
+                let Entry::Vacant(slot) = model.submissions.entry((thread, request.id())) else {
+                    return None;
+                };
+                slot.insert(Submission::Sending);
+            }
             Some(Command::Answer {
                 request: request.id(),
-                answer: transcript::choose(request.details(), n)?,
+                answer,
             })
         }),
         _ => None,

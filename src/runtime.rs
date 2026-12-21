@@ -750,6 +750,10 @@ fn perform(
         Effect::Send { thread, command } => {
             let opened = opened.cloned();
             tokio::spawn(async move {
+                let request = match &command {
+                    Command::Answer { request, .. } => Some(*request),
+                    _ => None,
+                };
                 let unsent = match &command {
                     Command::Message(text) => Some(text.clone()),
                     _ => None,
@@ -758,6 +762,7 @@ fn perform(
                     && let Err(reason) = directory::verify(&client, &opened, thread).await
                 {
                     let _ = events.send(Event::ContactLost {
+                        request,
                         thread,
                         reason: reason.to_owned(),
                         text: unsent,
@@ -787,11 +792,18 @@ fn perform(
                     Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
                 };
                 let outcome = client.thread_command(thread, command_id(), command).await;
+                let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
                 if let Err(reason) = accepted(what, outcome) {
                     let event = match unsent {
                         Some(text) => Event::Unsent {
                             thread,
                             text,
+                            reason,
+                        },
+                        None if let Some(request) = request => Event::AnswerFailed {
+                            thread,
+                            request,
+                            unknown,
                             reason,
                         },
                         None => Event::Failed(reason),

@@ -273,6 +273,7 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
         && model.overlay.is_none()
         && let Some(thread) = data.mirror(model).and_then(|m| m.stream.thread())
         && let Some(request) = transcript::open_request(thread)
+        && !model.submissions.contains_key(&(thread.id(), request.id()))
     {
         for (n, label) in transcript::choices(request.details())
             .iter()
@@ -538,13 +539,7 @@ fn conversation_rows(
         })
         .map(|b| crate::contacts::clean(&b.name))
         .filter(|s| !s.trim().is_empty());
-    transcript::lines(
-        mirror,
-        width,
-        model.output_expanded(),
-        name.as_deref().unwrap_or("agent"),
-        model.look.border_set().vertical_left,
-    )
+    transcript::lines(mirror, width, name.as_deref().unwrap_or("agent"), model)
 }
 
 /// The transcript's lines for the main pane's width.

@@ -17,7 +17,7 @@ use botd_tui::{Command, Data, Effect, Event, Host, Model, Screen};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+    KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::style::Color;
 
@@ -433,8 +433,110 @@ fn a_permission_prompt_is_answered_in_place_by_key_or_tap() {
     };
     assert_eq!(ui.effects, [answer("allow")]);
 
+    ui.keys("21");
+    assert_eq!(ui.effects, [answer("allow")]);
+    assert!(ui.shows("Submitting"), "{}", ui.screen());
+    assert!(!ui.shows("2 Deny"));
+}
+
+#[test]
+fn a_tapped_denial_survives_refresh_and_uncertainty_until_the_next_request() {
+    let mut ui = Ui::new(100, 30);
+    let mut events = running("list files");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
     ui.tap_text("2 Deny");
-    assert_eq!(ui.effects, [answer("allow"), answer("deny")]);
+    ui.set_thread(&events, Vec::new());
+    ui.keys("1");
+    ui.send(Event::AnswerFailed {
+        thread: THREAD,
+        request: REQUEST,
+        unknown: true,
+        reason: "disconnected".into(),
+    });
+    ui.keys("1");
+    assert!(ui.shows("Outcome unknown"), "{}", ui.screen());
+    let deny = RequestAnswer::Choose {
+        option: "deny".into(),
+    };
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Answer {
+                request: REQUEST,
+                answer: deny.clone()
+            }
+        }]
+    );
+    events.push(ThreadEvent::RequestResolved {
+        turn: TURN,
+        request: REQUEST,
+        resolution: botd_client::domain::RequestResolution::Answered { answer: deny },
+    });
+    let ThreadEvent::RequestOpened { details, .. } = approval() else {
+        unreachable!()
+    };
+    events.push(ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: SECOND,
+        details,
+    });
+    ui.set_thread(&events, Vec::new());
+    assert!(!ui.shows("Outcome unknown"));
+    ui.send(Event::Key(KeyEvent::new_with_kind(
+        KeyCode::Char('1'),
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    )));
+    assert_eq!(ui.effects.len(), 1, "a held key answered a fresh approval");
+    ui.tap_text("1 Allow");
+    assert_eq!(
+        ui.effects[1..],
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Answer {
+                request: SECOND,
+                answer: RequestAnswer::Choose {
+                    option: "allow".into()
+                }
+            }
+        }]
+    );
+}
+
+#[test]
+fn repeating_a_digit_still_types_in_the_composer() {
+    let mut ui = Ui::new(100, 30);
+    ui.with_session(&running("list files"));
+    ui.keys("<down><enter>i1");
+    ui.send(Event::Key(KeyEvent::new_with_kind(
+        KeyCode::Char('1'),
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    )));
+    assert_eq!(ui.model.draft().unwrap().text, "11");
+}
+
+#[test]
+fn only_a_confirmed_failure_for_this_request_unlocks_retry() {
+    let mut ui = Ui::new(100, 30);
+    let mut events = running("list files");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>2");
+    for request in [SECOND, REQUEST] {
+        ui.send(Event::AnswerFailed {
+            thread: THREAD,
+            request,
+            unknown: false,
+            reason: "not sent".into(),
+        });
+        ui.keys("2");
+        assert_eq!(ui.effects.len(), if request == REQUEST { 2 } else { 1 });
+    }
+    assert_eq!(ui.effects[0], ui.effects[1]);
 }
 
 #[test]
