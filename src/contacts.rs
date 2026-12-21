@@ -25,6 +25,12 @@ pub(crate) enum Intent {
     Exact(Address),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Selection {
+    pub target: Intent,
+    pub write: bool,
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct Opened {
     pub entry: Entry,
@@ -38,7 +44,7 @@ pub(crate) struct Opened {
 pub(crate) struct Directory {
     pub refresh: bool,
     pub rows: Option<Result<Vec<Entry>, &'static str>>,
-    pub intent: Option<Intent>,
+    pub intent: Option<Selection>,
     pub opened: Option<Opened>,
     pub problem: Option<&'static str>,
 }
@@ -152,6 +158,37 @@ pub(crate) fn visible<'a>(model: &'a Model, data: &Data) -> &'a [Entry] {
         .map_or(&[], Vec::as_slice)
 }
 
+pub(crate) fn operator(status: &Status) -> bool {
+    matches!(
+        status,
+        Status::Connected {
+            role: Role::Operator,
+            ..
+        }
+    )
+}
+
+/// Only offer a shortcut for an actionable row or an explicit exact lookup.
+pub(crate) fn can_write(model: &Model, data: &Data) -> bool {
+    let Some(crate::Overlay::Picker(picker)) = &model.overlay else {
+        return false;
+    };
+    model.in_contacts()
+        && operator(data.status)
+        && active(model, data).directory.is_ok()
+        && model.directory.intent.is_none()
+        && model.directory.problem.is_none()
+        && (model
+            .seen_contacts
+            .get(picker.selected)
+            .is_some_and(Option::is_some)
+            || picker
+                .query
+                .trim()
+                .parse::<Address>()
+                .is_ok_and(|a| !a.is_daemon()))
+}
+
 pub(crate) fn choose(model: &mut Model, data: &Data, index: usize, query: &str) {
     if !matches!(data.status, Status::Connected { .. }) || data.shell.sync != SyncState::Live {
         return;
@@ -179,7 +216,11 @@ pub(crate) fn choose(model: &mut Model, data: &Data, index: usize, query: &str) 
             }
             _ => None,
         }
-    };
+    }
+    .map(|target| Selection {
+        target,
+        write: false,
+    });
     model.directory.problem = model.directory.intent.is_none().then_some(problem);
 }
 
@@ -333,11 +374,81 @@ mod tests {
         check(&mut model, &data);
     }
 
+    fn tab() -> crate::Event {
+        use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        crate::Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn write_follows_only_the_selected_lookup() {
+        with_picker(|model, data| {
+            assert!(
+                crate::view::bar_entries(model, data)
+                    .iter()
+                    .any(|e| e.key == "tab" && e.label == "write")
+            );
+            assert_eq!(
+                crate::update(model, tab(), data),
+                Vec::<crate::Effect>::new()
+            );
+            assert!(matches!(
+                model.directory.intent,
+                Some(Selection {
+                    target: Intent::Public(_),
+                    write: true
+                })
+            ));
+            crate::update(model, crate::Event::Paste("hidden@home".into()), data);
+            assert!(model.directory.intent.is_none());
+            crate::update(model, tab(), data);
+            assert!(
+                matches!(&model.directory.intent,Some(Selection {target: Intent::Exact(a), write:true}) if a.to_string()=="hidden@home")
+            );
+            assert!(model.in_contacts());
+        });
+    }
+
+    #[test]
+    fn unavailable_or_read_only_contacts_never_offer_tab() {
+        with_picker(|model, data| {
+            for status in [
+                Status::Disconnected {
+                    reason: "fixture".into(),
+                },
+                Status::Connecting,
+                Status::Connected {
+                    server: "home".into(),
+                    log_id: LogId::from_u128(3),
+                    role: Role::Observer,
+                },
+                Status::Connected {
+                    server: "home".into(),
+                    log_id: LogId::from_u128(3),
+                    role: Role::Unknown,
+                },
+            ] {
+                let restricted = Data {
+                    status: &status,
+                    ..*data
+                };
+                assert!(!can_write(model, &restricted));
+                crate::update(model, tab(), &restricted);
+                assert!(model.directory.intent.is_none() && model.in_contacts());
+            }
+        });
+    }
+
     #[test]
     fn stale_tap_does_not_follow_a_replaced_standing_thread() {
         with_picker(|model, data| {
             choose(model, data, 0, "");
-            assert!(matches!(model.directory.intent, Some(Intent::Public(_))));
+            assert!(matches!(
+                model.directory.intent,
+                Some(Selection {
+                    target: Intent::Public(_),
+                    write: false
+                })
+            ));
             model.directory.intent = None;
             model.directory.rows = Some(Ok(chief(ThreadId::from_u128(9))));
             choose(model, data, 0, "");
@@ -354,7 +465,7 @@ mod tests {
             let key = |code| crate::Event::Key(KeyEvent::new(code, KeyModifiers::NONE));
             crate::update(model, key(KeyCode::Enter), data);
             assert!(
-                matches!(&model.directory.intent,Some(Intent::Exact(a)) if a.to_string()=="hidden@home")
+                matches!(&model.directory.intent,Some(Selection {target: Intent::Exact(a), write: false}) if a.to_string()=="hidden@home")
             );
             crate::update(model, key(KeyCode::Backspace), data);
             assert!(model.directory.intent.is_none());

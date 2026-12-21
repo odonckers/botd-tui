@@ -16,7 +16,7 @@ botui starts `botd serve` from your `PATH` when no daemon answers on the local s
 
 ## Contacts
 
-Press `c` from a conversation or `Ctrl+B` from the sessions picker. Type to filter the active daemon's public directory. Select a row with the arrows and Enter, or tap it. `Ctrl+B` returns to sessions. Reopening contacts refreshes the list. Cached rows are labeled while it updates. A disconnect clears them and closes any conversation opened through the directory.
+Press `c` from a conversation or `Ctrl+B` from the sessions picker. Type to filter the active daemon's public directory. Choose a row with the arrows. **Enter** or a tap opens it for reading. **Tab** opens it ready to type, including for an exact address. Wait for `INSERT` before typing. An open request keeps the focus on the conversation. Only operators get the write shortcut. `Ctrl+B` returns to sessions. Reopening contacts refreshes the list. Cached rows are labeled while it updates. A disconnect clears them and closes any conversation opened through the directory.
 
 For a private bot, type the complete `bot@server` address and press Enter. The server name comes from the authenticated connection. For example, the configuration alias `nas` can connect to a daemon named `home`. The selected host stays fixed. To reach another configured host, start `botui --host NAME`. Inactive aliases stay disconnected.
 
