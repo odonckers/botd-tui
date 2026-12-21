@@ -75,6 +75,14 @@ fn answerable_request<'a>(
 }
 
 pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
+    let contacts = model.in_contacts();
+    if contacts
+        && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
+            || matches!(event, Event::Paste(_)))
+    {
+        model.directory.intent = None;
+        model.directory.problem = None;
+    }
     let effects = match event {
         Event::Resize(width, height) => {
             model.size = (width, height);
@@ -88,6 +96,28 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
                 model.scroll = 0;
             }
             Vec::new()
+        }
+        Event::ContactLost {
+            thread,
+            reason,
+            text,
+        } => {
+            if model
+                .directory
+                .opened
+                .as_ref()
+                .is_some_and(|o| o.thread == thread)
+            {
+                model.directory = crate::contacts::Directory::default();
+                model.screen = Screen::Empty;
+                model.overlay = None;
+                show_picker(model, Action::Contacts);
+            }
+            if let Some(text) = text {
+                restore(model, thread, text);
+            }
+            model.notice = Some(reason);
+            vec![]
         }
         Event::Failed(message) => {
             if let Screen::Draft { root, starting } = &mut model.screen
@@ -105,19 +135,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
             text,
             reason,
         } => {
-            let draft = model.drafts.entry(DraftKey::Thread(thread)).or_default();
-            let restored = if draft.text.is_empty() {
-                text
-            } else {
-                format!("{text}\n")
-            };
-            draft.text.insert_str(0, &restored);
-            draft.cursor += restored.len();
-            if model.draft_key() == Some(DraftKey::Thread(thread))
-                && let Focus::Composer(Mode::Visual { anchor, .. }) = &mut model.focus
-            {
-                *anchor += restored.len();
-            }
+            restore(model, thread, text);
             model.notice = Some(reason);
             Vec::new()
         }
@@ -141,8 +159,37 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
         Event::Changed | Event::Key(_) | Event::Focus(_) => Vec::new(),
         Event::Mouse(mouse) => pointer(model, mouse, data),
     };
+    if contacts != model.in_contacts() {
+        model.directory.intent = None;
+        model.directory.problem = None;
+        model.directory.refresh = model.in_contacts();
+    }
+    if model
+        .directory
+        .opened
+        .as_ref()
+        .is_some_and(|o| Some(o.thread) != model.thread())
+    {
+        model.directory.opened = None;
+    }
     settle(model, data);
     effects
+}
+
+fn restore(model: &mut Model, thread: ThreadId, text: String) {
+    let draft = model.drafts.entry(DraftKey::Thread(thread)).or_default();
+    let restored = if draft.text.is_empty() {
+        text
+    } else {
+        format!("{text}\n")
+    };
+    draft.text.insert_str(0, &restored);
+    draft.cursor += restored.len();
+    if model.draft_key() == Some(DraftKey::Thread(thread))
+        && let Focus::Composer(Mode::Visual { anchor, .. }) = &mut model.focus
+    {
+        *anchor += restored.len();
+    }
 }
 
 /// Keeps focus, selections and scroll within what is on screen, and
@@ -350,6 +397,13 @@ fn text_input(model: &mut Model, key: KeyEvent) {
 fn paste(model: &mut Model, text: &str) {
     match &mut model.overlay {
         Some(Overlay::Picker(picker)) => {
+            if picker.list == List::Contacts {
+                let input = text.trim();
+                if input.len() > 256 || crate::contacts::clean(input) != input {
+                    model.directory.problem = Some("invalid address");
+                    return;
+                }
+            }
             picker.query.push_str(text.trim());
             picker.selected = 0;
         }
@@ -626,6 +680,25 @@ fn decision_answer(options: &[String], text: &str) -> DecisionAnswer {
 }
 
 fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
+    if !matches!(
+        data.status,
+        botd_client::Status::Connected {
+            role: botd_client::protocol::Role::Operator,
+            ..
+        }
+    ) {
+        model.notice = Some("read only · operator connection required".into());
+        return vec![];
+    }
+    if model.directory.opened.is_some()
+        && (data.mirror(model).is_none()
+            || data
+                .thread
+                .is_none_or(|v| v.sync != botd_client::SyncState::Live))
+    {
+        model.notice = Some("contact offline · reopen to send".into());
+        return vec![];
+    }
     let Some(draft) = model.draft() else {
         return Vec::new();
     };
@@ -746,9 +819,6 @@ fn show_picker(model: &mut Model, action: Action) {
 /// A shell update can arrive before Enter or a tap on the previous frame.
 fn selected_pick(model: &Model, data: &Data, index: usize) -> Option<Pick> {
     match view::picker_rows(model, data).into_iter().nth(index)?.pick {
-        Pick::Contact(Some(target)) => {
-            crate::contacts::resolve(model, data, index, &target).map(Pick::Thread)
-        }
         Pick::Contact(_) => None,
         other => Some(other),
     }
@@ -787,7 +857,9 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             let Some(Overlay::Picker(picker)) = &model.overlay else {
                 return;
             };
-            if let Some(pick) = selected_pick(model, data, picker.selected) {
+            if picker.list == List::Contacts {
+                crate::contacts::choose(model, data, picker.selected, &picker.query.clone());
+            } else if let Some(pick) = selected_pick(model, data, picker.selected) {
                 model.overlay = None;
                 open(model, pick);
             }
@@ -923,7 +995,7 @@ fn details_thread(model: &Model, data: &Data, target: Target) -> Option<ThreadId
     }
 }
 
-fn open(model: &mut Model, pick: Pick) {
+pub(crate) fn open(model: &mut Model, pick: Pick) {
     model.scroll = 0;
     model.answering = None;
     model.vim = crate::model::Vim::default();

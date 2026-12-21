@@ -27,6 +27,16 @@ pub struct Tui {
     pub border: Border,
     /// How the panes sit together.
     pub panes: Panes,
+    pub avatars: Avatars,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Avatars {
+    Text,
+    #[default]
+    Still,
+    Animate,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]

@@ -176,6 +176,7 @@ pub struct Model {
     pub host_name: Option<String>,
     /// Names from botd's hosts, without any route or credential data.
     pub known_hosts: Vec<String>,
+    pub(crate) directory: crate::contacts::Directory,
     pub(crate) seen_contacts: Vec<Option<crate::contacts::Target>>,
     /// What the runtime found at each thread folder it looked at.
     pub folders: HashMap<String, Folder>,
@@ -215,6 +216,7 @@ impl Model {
             host: Host::Plain,
             host_name: None,
             known_hosts: Vec::new(),
+            directory: crate::contacts::Directory::default(),
             seen_contacts: Vec::new(),
             size,
             seen_request: None,
@@ -273,6 +275,11 @@ pub enum Event {
     },
     /// A command failed; the text says what and why.
     Failed(String),
+    ContactLost {
+        thread: ThreadId,
+        reason: String,
+        text: Option<String>,
+    },
     /// A message to `thread` was not sent: `text` goes back to its
     /// composer, and `reason` says why.
     Unsent {

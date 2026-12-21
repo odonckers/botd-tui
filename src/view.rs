@@ -741,6 +741,12 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
                 ),
                 _ => summary.map_or_else(|| "Session".to_owned(), |t| t.title.clone()),
             };
+            let title = model
+                .directory
+                .opened
+                .as_ref()
+                .filter(|o| o.thread == *id)
+                .map_or(title, |o| o.address.to_string());
             let project = summary
                 .and_then(|t| shell.and_then(|s| s.project(t.project)))
                 .map_or_else(String::new, |p| p.title.clone());
@@ -750,6 +756,10 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     let (state, style) = match data.status {
         Status::Connecting => ("connecting", theme::working()),
         Status::Disconnected { .. } => ("offline", theme::error()),
+        Status::Connected {
+            role: botd_client::protocol::Role::Observer,
+            ..
+        } => ("read only", dim()),
         Status::Connected { .. } => match model.thread().and_then(|id| shell?.thread(id)) {
             Some(t) if t.open_decisions > 0 => ("waiting on you", theme::attention()),
             Some(t) => match t.status {
@@ -774,16 +784,16 @@ fn conversation(
     let avatar = if area.width >= 26 && area.height > 0 && model.notice.is_none() && !model.panes {
         model.thread().and_then(|thread| {
             let bot = crate::contacts::visible(model, data)
-                .into_iter()
+                .iter()
                 .find(|entry| entry.standing_thread == Some(thread))?;
             let x = area.x + u16::from(model.look.panes != Panes::Compact);
-            let slot = Icon::select(&bot, graphics).map(|icon| Slot {
+            let slot = Icon::select(bot, graphics).map(|icon| Slot {
                 bot: bot.id,
                 icon,
                 thread,
                 at: Position::new(x, area.y),
             });
-            Some((slot, bot.name))
+            Some((slot, bot.name.as_str()))
         })
     } else {
         None
@@ -1052,7 +1062,12 @@ fn picker_box(
         .title(Span::styled(
             match picker.list {
                 List::Sessions => " Sessions ",
-                List::Contacts => " Contacts ",
+                List::Contacts
+                    if model.directory.refresh && matches!(model.directory.rows, Some(Ok(_))) =>
+                {
+                    " Contacts · cached · updating "
+                }
+                List::Contacts => " Contacts · bot@server ",
                 List::Commands => " Commands ",
                 List::Files(ToolKind::Browser) => " Links ",
                 List::Files(_) => " Files ",
@@ -1077,7 +1092,7 @@ fn picker_box(
             picker,
             rows_area,
             &mut rows,
-            &crate::contacts::visible(model, data),
+            crate::contacts::visible(model, data),
             graphics,
         )
     } else {
@@ -1126,7 +1141,7 @@ fn decorate_rows(
             });
             "  ".to_owned()
         } else {
-            avatar::initials(&bot.name)
+            avatar::initials(bot.name.as_str())
         };
         row.label = format!("{flag}{mark} {label}");
     }

@@ -3,6 +3,7 @@
 //! point, private to the UI. No paths, encoded media or terminal input.
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use botd_client::domain::{BotId, ThreadId};
+use botd_client::protocol::ContactAvatar;
 use ratatui::layout::Position;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,11 +29,11 @@ impl Icon {
         if !graphics {
             return None;
         }
-        match entry.avatar.as_deref()? {
-            "orbit" => Some(Self::Orbit),
-            "blink" => Some(Self::Blink),
-            "bounce" => Some(Self::Bounce),
-            _ => None,
+        match entry.avatar? {
+            ContactAvatar::Orbit => Some(Self::Orbit),
+            ContactAvatar::Blink => Some(Self::Blink),
+            ContactAvatar::Bounce => Some(Self::Bounce),
+            ContactAvatar::Unknown => None,
         }
     }
 }

@@ -9,9 +9,20 @@ botui                     # the default bot, or the picker when there is none
 botui attach chief        # a bot's standing thread
 botui attach --session 01J   # a session, by id or a unique prefix
 botui --host nas          # a daemon from botd's [hosts]
+botui --host nas attach helper@home  # exact address on the selected daemon
 ```
 
 botui starts `botd` from your `PATH` when no daemon answers on the local socket and the host allows autostart. `man botui` lists every option.
+
+## Contacts
+
+Press `c` from a conversation or `Ctrl+B` from the sessions picker. Type to filter the active daemon's public directory. Select a row with the arrows and Enter, or tap it. `Ctrl+B` returns to sessions. Reopening contacts refreshes the list. Cached rows are labeled while it updates. A disconnect clears them and closes any conversation opened through the directory.
+
+For a private bot, type the complete `bot@server` address and press Enter. The server name comes from the authenticated connection. For example, the configuration alias `nas` can connect to a daemon named `home`. The selected host stays fixed. To reach another configured host, start `botui --host NAME`. Inactive aliases stay disconnected.
+
+Private results stay in the conversation. Internal bots are unavailable. An older daemon may show “directory unsupported”. The picker never falls back to administrative inventory. Observers can read. An operator's contact binding and standing thread are checked again before sending. Paired contacts use the client's verified certificate pin and bot ID. Local operator sockets can open transient contacts. No address book is written to disk.
+
+On direct Kitty terminals, supported contacts show a small icon beside their address. Choose `animate` for motion while focused. Unknown icons, reduced motion (`REDUCE_MOTION`), disabled color, SSH, multiplexers and other terminals use initials. Very narrow panes prioritize the address. Only bundled icons are rendered.
 
 ## Configuration
 
@@ -19,6 +30,7 @@ botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` 
 
 ```toml
 [tui]
+avatars = "still"   # "still", "animate" or "text"
 rex = "auto"        # "auto" uses Rex when REX_BLOCK is set; "off" never does
 border = "rounded"  # "rounded", "plain", "thick", "double" or "none"
 panes = "boxed"     # "boxed", "relaxed" (a space around each box) or "compact"
@@ -39,11 +51,11 @@ skip_when_visible = true   # tell the server which thread is on screen
 
 ## How botui uses botd-client
 
-`src/main.rs` is the whole connection, and a front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
+`src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
 
 1. Pick a host from botd's `[hosts]` with `Host::pick`, and connect with `Client::connect`, naming botd as the autostart command for a socket route.
-2. Wait for the first shell snapshot with `client.subscribe_shell()`. It lists bots, projects and threads.
-3. Subscribe to the thread on screen with `client.subscribe_thread`, which keeps a `ThreadMirror` of it up to date.
+2. Wait for the first shell snapshot with `client.subscribe_shell()`. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
+3. Subscribe to the thread on screen with `client.subscribe_thread`, which keeps a `ThreadMirror` of it up to date. Paired contacts use `subscribe_contact` and wait for a live mirror.
 4. Send what the person does as commands (`thread_command`, `project_command`), each under a fresh `command_id()`.
 
 ## Develop

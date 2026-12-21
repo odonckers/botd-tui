@@ -37,7 +37,6 @@ fn run(cli: Cli) -> Result<(), String> {
     let paths = XdgPaths::from_env().map_err(|e| e.to_string())?;
     let botd = botd_config(&paths)?;
     let host = Host::pick(&botd, &paths, cli.host.as_deref()).map_err(|e| e.to_string())?;
-    #[cfg(all(debug_assertions, botui_contact_fixture))]
     let directory = (host.name.clone(), botd.hosts.keys().cloned().collect());
     let remote = host.name != LOCAL;
     let options = options(&paths, host);
@@ -48,7 +47,14 @@ fn run(cli: Cli) -> Result<(), String> {
         .block_on(async move {
             let client = Client::connect(options).await.map_err(|e| e.to_string())?;
             let shell = shell(&client).await?;
+            let mut requested = None;
             let (thread, home) = match cli.command {
+                Some(Command::Attach(Attach {
+                    bot: Some(name), ..
+                })) if remote || name.contains('@') => {
+                    requested = Some(name);
+                    (None, String::new())
+                }
                 Some(Command::Attach(attach)) => {
                     let (thread, home) = target(&shell, attach)?;
                     (Some(thread), home)
@@ -70,11 +76,16 @@ fn run(cli: Cli) -> Result<(), String> {
                     (thread.map(|(thread, _)| thread), here)
                 }
             };
-            #[cfg(all(debug_assertions, botui_contact_fixture))]
-            let run =
-                botd_tui::run_named(client, home, thread, setup, Some(directory.0), directory.1);
-            #[cfg(not(all(debug_assertions, botui_contact_fixture)))]
-            let run = botd_tui::run_on(client, home, thread, setup);
+            let run = botd_tui::run_named(
+                client,
+                home,
+                thread,
+                setup,
+                Some(directory.0),
+                directory.1,
+                requested,
+            );
+
             run.await.map_err(|e| format!("the terminal failed: {e}"))
         })
 }

@@ -44,7 +44,11 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     let tab = bot
         .map(|b| b.name.clone())
         .or_else(|| thread.map(|t| t.title.clone()));
-    let resume = Some(attach(model, shell, id));
+    let resume = model
+        .directory
+        .opened
+        .is_none()
+        .then(|| attach(model, shell, id));
     let mut status = Vec::new();
     if let Some(thread) = thread {
         status.push(report(

@@ -25,7 +25,7 @@ pub enum Command {
 
 #[derive(Args, Debug)]
 pub struct Attach {
-    /// The bot to open: its standing thread.
+    /// Open the bot's standing thread. Use bot@server for an exact contact on the selected host.
     #[arg(conflicts_with_all = ["session", "thread"], required_unless_present_any = ["session", "thread"])]
     pub bot: Option<String>,
     /// The session to open: its id, or a unique prefix of it.

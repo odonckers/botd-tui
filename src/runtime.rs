@@ -1,5 +1,6 @@
 //! The runtime: the terminal, the event loop and the effects.
 
+mod directory;
 mod portraits;
 
 use std::fmt::Write as _;
@@ -42,6 +43,7 @@ static ENHANCED_KEYS: AtomicBool = AtomicBool::new(false);
 #[derive(Clone, Debug)]
 pub struct Setup {
     pub look: Look,
+    pub avatars: crate::config::Avatars,
     pub tools: Tools,
     /// Use Rex where it is found (`tui.rex = "auto"`).
     pub rex: bool,
@@ -51,6 +53,7 @@ pub struct Setup {
 impl Setup {
     pub fn from_config(config: &crate::config::Config) -> Self {
         Self {
+            avatars: config.tui.avatars,
             look: Look::from_env(config.tui.border, config.tui.panes),
             tools: Tools::from_config(&config.tools),
             rex: config.tui.rex == crate::config::Rex::Auto,
@@ -73,7 +76,7 @@ pub async fn run_on(
     thread: Option<ThreadId>,
     setup: Setup,
 ) -> io::Result<()> {
-    run_named(client, home, thread, setup, None, Vec::new()).await
+    run_named(client, home, thread, setup, None, Vec::new(), None).await
 }
 
 /// As `run_on`, with display names from the caller's existing host selection.
@@ -85,22 +88,30 @@ pub async fn run_named(
     setup: Setup,
     host_name: Option<String>,
     known_hosts: Vec<String>,
+    requested: Option<String>,
 ) -> io::Result<()> {
-    let mut terminal = Screen::enter()?;
-    let mut pictures = portraits::Pictures::detect(setup.look.color);
-    let (events, mut inbox) = mpsc::unbounded_channel();
-    read_input(events.clone());
-    forward_notices(&client, setup.notices.clone(), events.clone());
-    let mut shell = client.subscribe_shell();
     let mut status = client.status();
-    let mut connection = status.borrow().clone();
+    status.borrow_and_update();
+    let initial = if let Some(name) = requested {
+        let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(&client, name))
+            .await
+            .map_err(|_| io::Error::other("contact lookup timed out"))?
+            .map_err(io::Error::other)?;
+        if status.has_changed().unwrap_or(true) {
+            return Err(io::Error::other("connection changed"));
+        }
+        Some(live)
+    } else {
+        None
+    };
+    let terminal = Screen::enter()?;
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
     (model.host_name, model.known_hosts) = (host_name, known_hosts);
     model.look = setup.look;
-    model.tools = setup.tools;
-    let mut terminal_link = Link::detect(setup.rex);
+    model.tools = setup.tools.clone();
+    let terminal_link = Link::detect(setup.rex);
     if terminal_link.rex {
         model.host = crate::model::Host::Rex;
     }
@@ -108,6 +119,48 @@ pub async fn run_named(
         model.screen = crate::Screen::Thread(thread);
         model.overlay = None;
     }
+    if let Some((opened, sub)) = initial {
+        model.screen = crate::Screen::Thread(opened.thread);
+        model.overlay = None;
+        followed = Some((opened.thread, sub));
+        model.directory.opened = Some(opened);
+    }
+    interact(
+        client,
+        setup,
+        model,
+        terminal_link,
+        terminal,
+        followed,
+        status,
+    )
+    .await
+}
+
+async fn thread_changed(followed: &mut Option<(ThreadId, Subscription<ThreadMirror>)>) -> bool {
+    match followed {
+        Some((_, subscription)) => subscription.changed().await.is_ok(),
+        None => std::future::pending().await,
+    }
+}
+
+async fn interact(
+    client: Client,
+    setup: Setup,
+    mut model: Model,
+    mut terminal_link: Link,
+    mut terminal: Screen,
+    mut followed: Option<(ThreadId, Subscription<ThreadMirror>)>,
+    mut status: tokio::sync::watch::Receiver<botd_client::Status>,
+) -> io::Result<()> {
+    let mut connection = status.borrow().clone();
+    let mut picker = directory::Picker::default();
+    let mut pictures = portraits::Pictures::detect(setup.look.color, setup.avatars);
+    let (events, mut inbox) = mpsc::unbounded_channel();
+    read_input(events.clone());
+    forward_notices(&client, setup.notices.clone(), events.clone());
+    let mut shell = client.subscribe_shell();
+
     // One clock for the spinner, so other events do not hold it back.
     let mut spin = tokio::time::interval(SPIN);
     spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -132,23 +185,33 @@ pub async fn run_named(
             terminal_link.sync(crate::rex::wanted(&model, &data));
             crate::view::animating(&model, &data)
         };
+        picker.sync(&client, &model, &connection);
+        let mut changed_connection = false;
         let event = tokio::select! {
+            reply = picker.next() => {
+                if !status.has_changed().unwrap_or(true) {
+                    picker.accept(&mut model, &mut followed, reply);
+                }
+                Some(Event::Changed)
+            }
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
-            changed = async {
-                match &mut followed {
-                    Some((_, subscription)) => subscription.changed().await,
-                    None => std::future::pending().await,
-                }
-            } => changed.ok().map(|()| Event::Changed),
-            changed = status.changed() => changed.ok().map(|()| Event::Changed),
+            changed = thread_changed(&mut followed) => changed.then_some(Event::Changed),
+            changed = status.changed() => {
+                changed_connection = true;
+                changed.ok().map(|()| Event::Changed)
+            },
             () = pictures.next_frame() => continue,
             _ = spin.tick(), if spinning => Some(Event::Tick),
             _ = hangup.recv() => None,
             _ = terminate.recv() => None,
         };
         let Some(event) = event else { break };
-        let latest = status.borrow().clone();
+        changed_connection |= status.has_changed().unwrap_or(true);
+        let latest = status.borrow_and_update().clone();
+        if changed_connection || latest != connection {
+            picker.reset(&mut model);
+        }
         if matches!(event, Event::Resize(..)) || latest != connection {
             pictures.invalidate();
         }
@@ -179,6 +242,7 @@ pub async fn run_named(
             &client,
             &events,
             &projects,
+            model.directory.opened.as_ref(),
         )
         .await;
         if model.quit {
@@ -198,6 +262,7 @@ async fn apply(
     client: &Client,
     events: &mpsc::UnboundedSender<Event>,
     projects: &[ProjectSummary],
+    opened: Option<&crate::contacts::Opened>,
 ) {
     for effect in effects {
         match effect {
@@ -213,7 +278,7 @@ async fn apply(
                 terminal_link.forget();
             }
             Effect::NewTab(argv) => new_tab(argv, events),
-            effect => perform(client, effect, events, projects),
+            effect => perform(client, effect, events, projects, opened),
         }
     }
 }
@@ -647,16 +712,28 @@ fn perform(
     effect: Effect,
     events: &mpsc::UnboundedSender<Event>,
     projects: &[ProjectSummary],
+    opened: Option<&crate::contacts::Opened>,
 ) {
     let client = client.clone();
     let events = events.clone();
     match effect {
         Effect::Send { thread, command } => {
+            let opened = opened.cloned();
             tokio::spawn(async move {
                 let unsent = match &command {
                     Command::Message(text) => Some(text.clone()),
                     _ => None,
                 };
+                if let Some(opened) = opened
+                    && let Err(reason) = directory::verify(&client, &opened, thread).await
+                {
+                    let _ = events.send(Event::ContactLost {
+                        thread,
+                        reason: reason.to_owned(),
+                        text: unsent,
+                    });
+                    return;
+                }
                 let (what, command) = match command {
                     Command::Message(text) => (
                         "sending the message",

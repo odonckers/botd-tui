@@ -47,12 +47,9 @@ pub(super) struct Pictures {
 }
 
 impl Pictures {
-    pub fn detect(color: bool) -> Self {
-        if !cfg!(all(debug_assertions, botui_contact_fixture)) {
-            return Self::default();
-        }
-        let mode = std::env::var("BOTUI_FIXTURE_MODE").unwrap_or_default();
-        let enabled = mode != "text"
+    pub fn detect(color: bool, mode: crate::config::Avatars) -> Self {
+        use crate::config::Avatars;
+        let enabled = mode != Avatars::Text
             && std::env::var_os("REDUCE_MOTION").is_none()
             && color
             && supported(
@@ -61,7 +58,7 @@ impl Pictures {
             );
         Self {
             enabled,
-            motion: enabled && mode == "animate",
+            motion: enabled && mode == Avatars::Animate,
             ..Self::default()
         }
     }

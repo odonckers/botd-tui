@@ -1286,108 +1286,49 @@ fn the_conversation_shows_the_threads_its_agent_started_as_a_tree() {
     assert!(ui.shows("└ … Review the form  Explore"), "{}", ui.screen());
 }
 
-#[cfg(not(all(debug_assertions, botui_contact_fixture)))]
 #[test]
-fn the_management_shell_does_not_enable_a_directory() {
-    let mut ui = Ui::new(40, 24);
-    with_bot_tasks(&mut ui);
-    ui.keys("<c-b>");
-    assert!(!ui.shows("Contacts"));
-    assert!(!ui.shows("contacts"));
-}
-
-#[cfg(all(debug_assertions, botui_contact_fixture))]
-#[test]
-fn contacts_open_only_the_standing_thread() {
-    for width in [40, 120] {
+fn contacts_never_use_management_inventory() {
+    for width in [38, 120] {
         let mut ui = Ui::new(width, 24);
         with_bot_tasks(&mut ui);
         ui.keys("<c-b>");
-        assert!(ui.shows("Contacts"), "{}", ui.screen());
-        assert!(ui.shows("chief@botd"), "{}", ui.screen());
-        assert!(!ui.shows("Read the login code"));
-        ui.keys("chief<enter>");
-        assert_eq!(ui.model.thread(), Some(THREAD));
-        ui.keys("c");
-        ui.tap_text("chief@botd");
-        assert_eq!(ui.model.thread(), Some(THREAD));
-        assert!(ui.model.overlay.is_none());
+        assert!(ui.shows("Contacts") && ui.shows("refreshing"));
+        assert!(!ui.shows("chief"));
+        ui.shell.sync = SyncState::Stale;
+        ui.send(Event::Changed);
+        assert!(ui.shows("offline"));
+        ui.shell.sync = SyncState::Failed("private diagnostic".into());
+        ui.send(Event::Changed);
+        assert!(ui.shows("no access") && !ui.shows("private diagnostic"));
+        ui.keys("<c-b>");
+        assert!(ui.shows("Sessions"));
     }
 }
 
-#[cfg(all(debug_assertions, botui_contact_fixture))]
 #[test]
-fn contacts_keep_chief_on_the_selected_host_including_rex() {
-    for (name, thread) in [("studio", THREAD), ("nas", OTHER)] {
-        let mut ui = Ui::new(40, 22);
-        with_bot_tasks(&mut ui);
-        ui.model.host_name = Some(name.into());
-        ui.model.known_hosts = vec!["studio".into(), "nas".into()];
-        let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
-        shell.bots[0].standing_thread = Some(thread);
-        shell.threads[0].id = thread;
-        ui.tap_text("contacts");
-        assert!(ui.shows(&format!("{name} · chief")), "{}", ui.screen());
-        ui.keys("<down><enter>");
-        assert_eq!(ui.model.thread(), None);
-        assert!(ui.shows("not connected"));
-        ui.keys("<c-p><enter>");
-        assert_eq!(ui.model.thread(), Some(thread));
-        assert!(ui.shows(&format!("{name} · chief")));
-        let expected = vec![
-            "botui".into(),
-            format!("--host={name}"),
-            "attach".into(),
-            "--thread".into(),
-            thread.to_string(),
-        ];
-        assert_eq!(ui.wanted().resume, Some(expected.clone()));
-        ui.model.host = Host::Rex;
-        ui.keys("c<c-t>");
-        assert_eq!(ui.effects, vec![Effect::NewTab(expected)]);
-    }
-}
-
-#[cfg(all(debug_assertions, botui_contact_fixture))]
-#[test]
-fn contacts_do_not_reveal_stale_bots_or_open_disabled_rows() {
+fn disconnected_hosts_cannot_open_the_active_thread() {
     let mut ui = Ui::new(40, 24);
     with_bot_tasks(&mut ui);
     ui.model.host_name = Some("studio".into());
-    ui.shell.sync = SyncState::Stale;
-    ui.keys("<c-b><enter>");
-    assert!(
-        ui.shows("offline · studio") && !ui.shows("chief"),
-        "{}",
-        ui.screen()
-    );
-    ui.shell.sync = SyncState::Failed("private diagnostic".into());
-    ui.send(Event::Changed);
-    assert!(ui.shows("no access · studio") && !ui.shows("private diagnostic"));
-    ui.shell.sync = SyncState::Live;
-    ui.shell.mirror.as_mut().unwrap().shell.bots[0].standing_thread = None;
-    ui.send(Event::Changed);
-    ui.keys("<enter>");
-    assert!(ui.shows("no thread · studio · chief"));
+    ui.model.known_hosts = vec!["studio".into(), "nas".into()];
+    ui.tap_text("contacts");
+    assert!(ui.shows("not connected · nas"), "{}", ui.screen());
+    ui.tap_text("nas");
     assert_eq!(ui.model.thread(), None);
-    ui.keys("<c-b>");
-    assert!(ui.shows("Sessions"));
 }
 
-#[cfg(all(debug_assertions, botui_contact_fixture))]
 #[test]
-fn a_replaced_contact_cannot_open_under_an_old_tap() {
-    let mut ui = Ui::new(120, 24);
+fn observer_cannot_submit_a_draft() {
+    let mut ui = Ui::new(55, 24);
     with_bot_tasks(&mut ui);
-    ui.keys("<c-b>");
-    let (x, y) = ui.find("chief@botd").unwrap();
-    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
-    shell.threads[0].id = OTHER;
-    shell.bots[0].standing_thread = Some(OTHER);
-    ui.tap(x, y);
-    assert_eq!(ui.model.thread(), None);
-    ui.keys("<enter>");
-    assert_eq!(ui.model.thread(), Some(OTHER));
+    ui.tap_text("chief");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("ihello<enter>");
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert!(ui.shows("read only"));
+    assert_eq!(ui.model.draft().unwrap().text, "hello");
 }
 
 /// A bot, chief, whose standing thread is the session's thread, with a
@@ -1476,31 +1417,6 @@ fn shell_thread(title: &str) -> ThreadSummary {
         open_decisions: 0,
         created_at: Timestamp(0),
         last_activity_at: Timestamp(0),
-    }
-}
-
-#[test]
-fn bot_badges_keep_the_label_and_pending_mark_on_phone_and_desktop() {
-    for width in [38, 120] {
-        let mut ui = Ui::new(width, 24);
-        with_bot_tasks(&mut ui);
-        ui.shell.mirror.as_mut().unwrap().shell.threads[0].open_decisions = 1;
-        let fixture = cfg!(all(debug_assertions, botui_contact_fixture));
-        assert!(
-            ui.shows(if fixture { "! CH chief" } else { "! chief" }),
-            "{}",
-            ui.screen()
-        );
-        if fixture {
-            ui.keys("<c-b>");
-            assert!(ui.shows("CH chief@botd"));
-            ui.keys("<c-b>");
-        }
-        ui.tap_text("chief");
-        assert_eq!(ui.shows("CH chief"), fixture, "{}", ui.screen());
-        ui.send(Event::Resize(19, 18));
-        assert!(ui.shows("chief"), "{}", ui.screen());
-        assert!(!ui.shows("CH chief"));
     }
 }
 
