@@ -76,6 +76,7 @@ pub enum List {
     /// Sessions and bots to switch to, and projects to start a session in.
     #[default]
     Sessions,
+    Contacts,
     /// The command palette: every action.
     Commands,
     /// The thread's changed files, to open in a tool that takes `{file}`.
@@ -171,6 +172,11 @@ pub struct Model {
     pub tools: Tools,
     /// The terminal the TUI runs in.
     pub host: Host,
+    /// The active botd alias, independent of the terminal type.
+    pub host_name: Option<String>,
+    /// Names from botd's hosts, without any route or credential data.
+    pub known_hosts: Vec<String>,
+    pub(crate) seen_contacts: Vec<Option<crate::contacts::Target>>,
     /// What the runtime found at each thread folder it looked at.
     pub folders: HashMap<String, Folder>,
     pub size: (u16, u16),
@@ -207,11 +213,18 @@ impl Model {
             tools: Tools::default(),
             folders: HashMap::new(),
             host: Host::Plain,
+            host_name: None,
+            known_hosts: Vec::new(),
+            seen_contacts: Vec::new(),
             size,
             seen_request: None,
             notice: None,
             quit: false,
         }
+    }
+
+    pub(crate) fn in_contacts(&self) -> bool {
+        matches!(&self.overlay, Some(Overlay::Picker(p)) if p.list == List::Contacts)
     }
 
     pub fn thread(&self) -> Option<ThreadId> {

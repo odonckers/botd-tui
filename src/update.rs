@@ -166,9 +166,21 @@ fn settle(model: &mut Model, data: &Data) {
     if model.focus == Focus::Side && !view::side_visible(model) {
         model.focus = Focus::Transcript;
     }
-    let rows = view::picker_rows(model, data).len();
-    if let Some(Overlay::Picker(picker)) = &mut model.overlay {
-        picker.selected = picker.selected.min(rows.saturating_sub(1));
+    model.seen_contacts.clear();
+    if matches!(model.overlay, Some(Overlay::Picker(_))) {
+        let rows = view::picker_rows(model, data);
+        if let Some(Overlay::Picker(picker)) = &mut model.overlay {
+            picker.selected = picker.selected.min(rows.len().saturating_sub(1));
+            if picker.list == List::Contacts {
+                model.seen_contacts = rows
+                    .into_iter()
+                    .map(|r| match r.pick {
+                        Pick::Contact(target) => target,
+                        _ => None,
+                    })
+                    .collect();
+            }
+        }
     }
     // A decision that arrives or goes moves the tasks below it; the
     // selection stays on the task it was on.
@@ -376,14 +388,11 @@ fn new_tab(model: &mut Model, data: &Data) -> Vec<Effect> {
     let Some(Overlay::Picker(picker)) = &model.overlay else {
         return Vec::new();
     };
-    let selected = view::picker_rows(model, data)
-        .into_iter()
-        .nth(picker.selected)
-        .map(|r| r.pick);
+    let selected = selected_pick(model, data, picker.selected);
     match (selected, data.shell()) {
         (Some(Pick::Thread(id)), Some(shell)) if model.host == Host::Rex => {
             model.overlay = None;
-            vec![Effect::NewTab(crate::rex::attach(shell, id))]
+            vec![Effect::NewTab(crate::rex::attach(model, shell, id))]
         }
         _ => {
             choose(model, Context::Picker, data);
@@ -423,16 +432,7 @@ fn run(model: &mut Model, context: Context, action: Action, data: &Data) -> Vec<
         Action::FocusLeft | Action::FocusDown | Action::FocusUp | Action::FocusRight => {
             focus_toward(model, action);
         }
-        Action::OpenPicker | Action::Palette => {
-            model.overlay = Some(Overlay::Picker(crate::model::Picker {
-                list: if action == Action::Palette {
-                    List::Commands
-                } else {
-                    List::Sessions
-                },
-                ..crate::model::Picker::default()
-            }));
-        }
+        Action::OpenPicker | Action::Palette | Action::Contacts => show_picker(model, action),
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
         Action::Close => model.overlay = None,
@@ -731,6 +731,29 @@ fn focus_toward(model: &mut Model, action: Action) {
     }
 }
 
+fn show_picker(model: &mut Model, action: Action) {
+    let list = match action {
+        Action::Palette => List::Commands,
+        Action::Contacts if !model.in_contacts() => List::Contacts,
+        _ => List::Sessions,
+    };
+    model.overlay = Some(Overlay::Picker(crate::model::Picker {
+        list,
+        ..crate::model::Picker::default()
+    }));
+}
+
+/// A shell update can arrive before Enter or a tap on the previous frame.
+fn selected_pick(model: &Model, data: &Data, index: usize) -> Option<Pick> {
+    match view::picker_rows(model, data).into_iter().nth(index)?.pick {
+        Pick::Contact(Some(target)) => {
+            crate::contacts::resolve(model, data, index, &target).map(Pick::Thread)
+        }
+        Pick::Contact(_) => None,
+        other => Some(other),
+    }
+}
+
 /// Chooses the selected row; a command of the palette runs, with the
 /// effects it asks for.
 fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effect> {
@@ -751,7 +774,7 @@ fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effec
                 model.overlay = None;
                 return launch.map(Effect::Tool).into_iter().collect();
             }
-            Pick::Thread(_) | Pick::New(_) => {}
+            Pick::Contact(_) | Pick::Thread(_) | Pick::New(_) => {}
         }
     }
     choose(model, context, data);
@@ -764,14 +787,10 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             let Some(Overlay::Picker(picker)) = &model.overlay else {
                 return;
             };
-            let Some(row) = view::picker_rows(model, data)
-                .into_iter()
-                .nth(picker.selected)
-            else {
-                return;
-            };
-            model.overlay = None;
-            open(model, row.pick);
+            if let Some(pick) = selected_pick(model, data, picker.selected) {
+                model.overlay = None;
+                open(model, pick);
+            }
         }
         Context::Side => {
             let queue = crate::side::queue(data.shell());
@@ -916,7 +935,7 @@ fn open(model: &mut Model, pick: Pick) {
             model.screen = Screen::Thread(id);
             model.focus = Focus::Transcript;
         }
-        Pick::Run(..) | Pick::File(..) => {}
+        Pick::Contact(_) | Pick::Run(..) | Pick::File(..) => {}
         Pick::New(root) => {
             model.screen = Screen::Draft {
                 root,

@@ -9,6 +9,7 @@
 mod action;
 pub mod cli;
 pub mod config;
+mod contacts;
 mod edit;
 mod model;
 mod notify;
@@ -30,6 +31,8 @@ pub use model::{
 };
 pub use notify::Notices;
 pub use rex::{Wanted, wanted};
+#[cfg(all(debug_assertions, botui_contact_fixture))]
+pub use runtime::run_named;
 pub use runtime::{Setup, run, run_on};
 pub use tasks::{CardId, Target};
 pub use theme::Look;

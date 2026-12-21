@@ -1286,6 +1286,110 @@ fn the_conversation_shows_the_threads_its_agent_started_as_a_tree() {
     assert!(ui.shows("└ … Review the form  Explore"), "{}", ui.screen());
 }
 
+#[cfg(not(all(debug_assertions, botui_contact_fixture)))]
+#[test]
+fn the_management_shell_does_not_enable_a_directory() {
+    let mut ui = Ui::new(40, 24);
+    with_bot_tasks(&mut ui);
+    ui.keys("<c-b>");
+    assert!(!ui.shows("Contacts"));
+    assert!(!ui.shows("contacts"));
+}
+
+#[cfg(all(debug_assertions, botui_contact_fixture))]
+#[test]
+fn contacts_open_only_the_standing_thread() {
+    for width in [40, 120] {
+        let mut ui = Ui::new(width, 24);
+        with_bot_tasks(&mut ui);
+        ui.keys("<c-b>");
+        assert!(ui.shows("Contacts"), "{}", ui.screen());
+        assert!(ui.shows("chief@botd"), "{}", ui.screen());
+        assert!(!ui.shows("Read the login code"));
+        ui.keys("chief<enter>");
+        assert_eq!(ui.model.thread(), Some(THREAD));
+        ui.keys("c");
+        ui.tap_text("chief@botd");
+        assert_eq!(ui.model.thread(), Some(THREAD));
+        assert!(ui.model.overlay.is_none());
+    }
+}
+
+#[cfg(all(debug_assertions, botui_contact_fixture))]
+#[test]
+fn contacts_keep_chief_on_the_selected_host_including_rex() {
+    for (name, thread) in [("studio", THREAD), ("nas", OTHER)] {
+        let mut ui = Ui::new(40, 22);
+        with_bot_tasks(&mut ui);
+        ui.model.host_name = Some(name.into());
+        ui.model.known_hosts = vec!["studio".into(), "nas".into()];
+        let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+        shell.bots[0].standing_thread = Some(thread);
+        shell.threads[0].id = thread;
+        ui.tap_text("contacts");
+        assert!(ui.shows(&format!("{name} · chief")), "{}", ui.screen());
+        ui.keys("<down><enter>");
+        assert_eq!(ui.model.thread(), None);
+        assert!(ui.shows("not connected"));
+        ui.keys("<c-p><enter>");
+        assert_eq!(ui.model.thread(), Some(thread));
+        assert!(ui.shows(&format!("{name} · chief")));
+        let expected = vec![
+            "botui".into(),
+            format!("--host={name}"),
+            "attach".into(),
+            "--thread".into(),
+            thread.to_string(),
+        ];
+        assert_eq!(ui.wanted().resume, Some(expected.clone()));
+        ui.model.host = Host::Rex;
+        ui.keys("c<c-t>");
+        assert_eq!(ui.effects, vec![Effect::NewTab(expected)]);
+    }
+}
+
+#[cfg(all(debug_assertions, botui_contact_fixture))]
+#[test]
+fn contacts_do_not_reveal_stale_bots_or_open_disabled_rows() {
+    let mut ui = Ui::new(40, 24);
+    with_bot_tasks(&mut ui);
+    ui.model.host_name = Some("studio".into());
+    ui.shell.sync = SyncState::Stale;
+    ui.keys("<c-b><enter>");
+    assert!(
+        ui.shows("offline · studio") && !ui.shows("chief"),
+        "{}",
+        ui.screen()
+    );
+    ui.shell.sync = SyncState::Failed("private diagnostic".into());
+    ui.send(Event::Changed);
+    assert!(ui.shows("no access · studio") && !ui.shows("private diagnostic"));
+    ui.shell.sync = SyncState::Live;
+    ui.shell.mirror.as_mut().unwrap().shell.bots[0].standing_thread = None;
+    ui.send(Event::Changed);
+    ui.keys("<enter>");
+    assert!(ui.shows("no thread · studio · chief"));
+    assert_eq!(ui.model.thread(), None);
+    ui.keys("<c-b>");
+    assert!(ui.shows("Sessions"));
+}
+
+#[cfg(all(debug_assertions, botui_contact_fixture))]
+#[test]
+fn a_replaced_contact_cannot_open_under_an_old_tap() {
+    let mut ui = Ui::new(120, 24);
+    with_bot_tasks(&mut ui);
+    ui.keys("<c-b>");
+    let (x, y) = ui.find("chief@botd").unwrap();
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.threads[0].id = OTHER;
+    shell.bots[0].standing_thread = Some(OTHER);
+    ui.tap(x, y);
+    assert_eq!(ui.model.thread(), None);
+    ui.keys("<enter>");
+    assert_eq!(ui.model.thread(), Some(OTHER));
+}
+
 /// A bot, chief, whose standing thread is the session's thread, with a
 /// task that has two workers, one started by the other, a subtask with a
 /// worker of its own, and a finished task.

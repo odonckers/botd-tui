@@ -264,6 +264,11 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
+            let label = if spec.action == Action::Contacts && model.in_contacts() {
+                "sessions"
+            } else {
+                label
+            };
             if entries.iter().any(|e| e.action == spec.action)
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
@@ -324,6 +329,7 @@ pub fn text_width(text: &str) -> u16 {
 /// What a picker row opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Pick {
+    Contact(Option<crate::contacts::Target>),
     Thread(ThreadId),
     New(String),
     /// A command of the palette: an action of the table, in its context.
@@ -343,6 +349,9 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     let query = match &model.overlay {
+        Some(Overlay::Picker(p)) if p.list == List::Contacts => {
+            return crate::contacts::rows(model, data, &p.query);
+        }
         Some(Overlay::Picker(p)) if p.list == List::Commands => {
             return command_rows(model, data, &p.query);
         }
@@ -691,7 +700,17 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
         Screen::Draft { root, .. } => ("New session".to_owned(), folder_name(root)),
         Screen::Thread(id) => {
             let summary = shell.and_then(|s| s.thread(*id));
-            let title = summary.map_or_else(|| "Session".to_owned(), |t| t.title.clone());
+            let title = match (
+                model.host_name.as_deref(),
+                shell.and_then(|s| s.bots.iter().find(|b| b.standing_thread == Some(*id))),
+            ) {
+                (Some(host), Some(bot)) => format!(
+                    "{} · {}",
+                    crate::contacts::clean(host),
+                    crate::contacts::clean(&bot.name)
+                ),
+                _ => summary.map_or_else(|| "Session".to_owned(), |t| t.title.clone()),
+            };
             let project = summary
                 .and_then(|t| shell.and_then(|s| s.project(t.project)))
                 .map_or_else(String::new, |p| p.title.clone());
@@ -965,6 +984,7 @@ fn picker_box(
         .title(Span::styled(
             match picker.list {
                 List::Sessions => " Sessions ",
+                List::Contacts => " Contacts ",
                 List::Commands => " Commands ",
                 List::Files(ToolKind::Browser) => " Links ",
                 List::Files(_) => " Files ",
@@ -984,6 +1004,15 @@ fn picker_box(
         query_area.y,
     ));
     let rows = picker_rows(model, data);
+    draw_rows(frame, picker, rows_area, &rows);
+}
+
+pub(crate) fn draw_rows(
+    frame: &mut Frame,
+    picker: &crate::model::Picker,
+    rows_area: Rect,
+    rows: &[PickerRow],
+) {
     let height = usize::from(rows_area.height);
     let first = (picker.selected + 1).saturating_sub(height);
     let mut lines = Vec::new();
@@ -997,6 +1026,8 @@ fn picker_box(
         let text = clip(&text, rows_area.width);
         let style = if n == picker.selected {
             theme::chosen()
+        } else if matches!(row.pick, Pick::Contact(None)) {
+            dim()
         } else if row.label.starts_with('!') {
             theme::attention()
         } else {

@@ -71,6 +71,19 @@ pub async fn run_on(
     thread: Option<ThreadId>,
     setup: Setup,
 ) -> io::Result<()> {
+    run_named(client, home, thread, setup, None, Vec::new()).await
+}
+
+/// As `run_on`, with display names from the caller's existing host selection.
+/// Only the supplied client is used. Other configured hosts are never probed.
+pub async fn run_named(
+    client: Client,
+    home: String,
+    thread: Option<ThreadId>,
+    setup: Setup,
+    host_name: Option<String>,
+    known_hosts: Vec<String>,
+) -> io::Result<()> {
     let mut terminal = Screen::enter()?;
     let (events, mut inbox) = mpsc::unbounded_channel();
     read_input(events.clone());
@@ -81,6 +94,7 @@ pub async fn run_on(
     let mut followed: Option<(ThreadId, Subscription<ThreadMirror>)> = None;
     let size = terminal.0.size()?;
     let mut model = Model::new(home, (size.width, size.height));
+    (model.host_name, model.known_hosts) = (host_name, known_hosts);
     model.look = setup.look;
     model.tools = setup.tools;
     let mut terminal_link = Link::detect(setup.rex);

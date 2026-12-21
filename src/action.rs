@@ -138,6 +138,7 @@ pub enum Action {
     /// Opens the `[tools]` command of a kind for the thread on screen.
     Tool(ToolKind),
     OpenPicker,
+    Contacts,
     /// Opens the command palette.
     Palette,
     ToggleSide,
@@ -431,12 +432,16 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::Down, "down", Any(&[code(KeyCode::Down), ctrl('n'), ctrl('j')]), None, "Select the next row."),
     spec(C::Picker, A::Up, "up", Any(&[code(KeyCode::Up), ctrl('p'), ctrl('k')]), None, "Select the previous row."),
     spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
+    #[cfg(all(debug_assertions, botui_contact_fixture))]
+    spec(C::Picker, A::Contacts, "contacts", Any(&[ctrl('b')]), Some("contacts"), "Switch between contacts and sessions."),
     spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
     spec(C::Help, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Help, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),
     spec(C::Help, A::Close, "close", Any(&[code(ESC), ch('q'), ch('?')]), Some("close"), "Close the key help."),
     spec(C::Global, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch to a session or bot, or start a session."),
+    #[cfg(all(debug_assertions, botui_contact_fixture))]
+    spec(C::Global, A::Contacts, "contacts", Any(&[ch('c')]), Some("contacts"), "Find a bot by host and open its standing thread."),
     spec(C::Global, A::Palette, "palette", Any(&[ch('P'), ch(':')]), None, "Find and run any command."),
     spec(C::Global, A::ToggleSide, "tasks", Any(&[ch('t')]), Some("tasks"), "Show or hide the task pane."),
     spec(C::Global, A::FocusNext, "focus_next", Any(&[code(KeyCode::Tab)]), None, "Move focus to the next pane."),
