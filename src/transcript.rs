@@ -13,6 +13,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use unicode_width::UnicodeWidthChar;
 
+use crate::model::Submission;
 use crate::theme::{self, bold, dim};
 
 /// Wrapped rows reserved for a folded result.
@@ -364,7 +365,8 @@ fn clock(item: ItemId) -> String {
 }
 
 /// The conversation of `mirror`, wrapped to `width`.
-pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool, bot: &str, rule: &str) -> Out {
+pub fn lines(mirror: &ThreadMirror, width: u16, bot: &str, model: &crate::Model) -> Out {
+    let rule = model.look.border_set().vertical_left;
     let byline = crate::view::text_width(bot).saturating_add(9);
     let gutter = if width >= 44 && byline <= width.saturating_sub(28) {
         usize::from((width / 4).clamp(14, 21).max(byline))
@@ -374,7 +376,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool, bot: &str, rule:
     let mut out = Out {
         speakers: Vec::new(),
         omitted: Vec::new(),
-        expanded,
+        expanded: model.output_expanded(),
         ascii: rule == "|",
         width: usize::from(width).saturating_sub(gutter).max(8),
         lines: Vec::new(),
@@ -425,7 +427,10 @@ pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool, bot: &str, rule:
         }
         live_items(&mut out, mirror, thread, turn.id(), bot);
         for request in requests.get(&turn.id()).into_iter().flatten() {
-            request_lines(&mut out, request, answered_by_keys == Some(request.id()));
+            let key = (thread.id(), request.id());
+            let pending = model.submissions.get(&key).copied();
+            let keys = answered_by_keys == Some(request.id());
+            request_lines(&mut out, request, keys, pending);
         }
         match turn.phase() {
             TurnPhase::Queued => {
@@ -655,7 +660,7 @@ fn mark(status: ItemStatus) -> (&'static str, Style) {
 
 /// A request, with its numbered answers when `keys` says the number keys
 /// go to it. Any other open request waits its turn.
-fn request_lines(out: &mut Out, request: &Request, keys: bool) {
+fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Option<Submission>) {
     out.blank();
     let details = request.details();
     match request.resolution() {
@@ -683,6 +688,14 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool) {
                         );
                     }
                 }
+            }
+            if let Some(state) = submission {
+                let label = match state {
+                    Submission::Sending => "Submitting answer…",
+                    Submission::Unknown => "Outcome unknown. Waiting for confirmation.",
+                };
+                out.text("  ", label, dim());
+                return;
             }
             if !keys {
                 out.text("  ", "Waiting for the request above.", dim());

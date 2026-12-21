@@ -199,12 +199,20 @@ pub struct Model {
     pub size: (u16, u16),
     /// The open request last seen, so a new one can take focus once.
     pub seen_request: Option<RequestId>,
+    /// Keep a submitted approval locked across navigation and reconnects.
+    pub(crate) submissions: HashMap<(ThreadId, RequestId), Submission>,
     /// The agent's question the composer answers, chosen in the task
     /// pane. The next message sent on its thread is the answer.
     pub answering: Option<DecisionId>,
     /// The last failure, shown until the next key.
     pub notice: Option<String>,
     pub quit: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Submission {
+    Sending,
+    Unknown,
 }
 
 impl Model {
@@ -246,6 +254,7 @@ impl Model {
             seen_contacts: Vec::new(),
             size,
             seen_request: None,
+            submissions: HashMap::new(),
             notice: None,
             quit: false,
         }
@@ -302,7 +311,14 @@ pub enum Event {
     },
     /// A command failed; the text says what and why.
     Failed(String),
+    AnswerFailed {
+        thread: ThreadId,
+        request: RequestId,
+        unknown: bool,
+        reason: String,
+    },
     ContactLost {
+        request: Option<RequestId>,
         thread: ThreadId,
         reason: String,
         text: Option<String>,
