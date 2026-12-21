@@ -444,7 +444,7 @@ fn doing(state: State, thread: Option<&Thread>) -> String {
 }
 
 /// An item in a line, as the task pane says what is happening.
-fn item_line(item: &Item) -> String {
+pub(crate) fn item_line(item: &Item) -> String {
     match item.content() {
         ItemContent::UserMessage(_) => "reading your message".to_owned(),
         ItemContent::Harness(content) => match content {

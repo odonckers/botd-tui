@@ -185,9 +185,7 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
                 ),
             )
         }
-        Some(Overlay::Help { .. } | Overlay::Details { .. }) => {
-            inside(centered(body, 72, body.height))
-        }
+        Some(overlay) => detail_area(body, overlay),
     };
     Layout {
         transcript: panel(model.look, false).inner(transcript_box),
@@ -205,6 +203,16 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
         overlay,
         overlay_rows,
     }
+}
+
+fn detail_area(body: Rect, overlay: &Overlay) -> (Option<Rect>, Rect) {
+    let height = if let Overlay::Output { body: output, .. } = overlay {
+        let width = centered(body, 72, body.height).width.saturating_sub(2);
+        n16(output.lines(width).len()).saturating_add(2)
+    } else {
+        body.height
+    };
+    inside(centered(body, 72, height))
 }
 
 /// A box and the rows inside its lines.
@@ -284,6 +292,17 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
             if entries.iter().any(|e| e.action == spec.action)
                 || (spec.action == Action::Interrupt && !turn_in_flight(model, data))
                 || (spec.action == Action::ToggleSide && model.screen == Screen::Empty)
+                || (spec.action == Action::InspectOutput && !crate::output::available(model, data))
+                || (spec.action == Action::FetchOutput
+                    && matches!(
+                        model.overlay,
+                        Some(Overlay::Output {
+                            body: crate::OutputBody::Loading | crate::OutputBody::Text(_),
+                            ..
+                        })
+                    ))
+                || (spec.action == Action::ToggleOutput
+                    && !data.mirror(model).is_some_and(transcript::has_output))
                 || (spec.action == Action::Compose && model.draft_key().is_none())
                 || (matches!(spec.action, Action::Compose | Action::Send)
                     && read_only_contact(model, data))
@@ -295,7 +314,20 @@ pub fn bar_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
             }
             entries.push(BarEntry {
                 key: action::first_key(spec.keys),
-                label: label.to_owned(),
+                label: if spec.action == Action::FetchOutput
+                    && matches!(
+                        model.overlay,
+                        Some(Overlay::Output {
+                            body: crate::OutputBody::Failed(_),
+                            ..
+                        })
+                    ) {
+                    "retry".to_owned()
+                } else if spec.action == Action::ToggleOutput && model.output_expanded() {
+                    "fold".to_owned()
+                } else {
+                    label.to_owned()
+                },
                 action: spec.action,
             });
         }
@@ -464,6 +496,7 @@ pub fn command_rows(model: &Model, data: &Data, query: &str) -> Vec<PickerRow> {
         for spec in ACTIONS.iter().filter(|s| s.context == context) {
             let Some(label) = spec.bar else { continue };
             if matches!(spec.action, Action::Panes | Action::Cancel)
+                || (spec.action == Action::InspectOutput && !crate::output::available(model, data))
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
                 || rows
                     .iter()
@@ -633,7 +666,7 @@ pub fn transcript_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'sta
                     };
                     return vec![Line::styled(clip(&greeting, width), bold())];
                 }
-                return transcript::lines(mirror, width);
+                return transcript::lines(mirror, width, model.output_expanded()).lines;
             }
             let text = match data.thread.map(|v| &v.sync) {
                 Some(SyncState::Failed(e)) => format!("The server refused: {e}"),
@@ -714,6 +747,35 @@ pub(crate) fn paint(frame: &mut Frame, model: &Model, data: &Data, graphics: boo
                     (*card, *selected),
                     (area, layout.overlay_rows),
                 );
+            }
+        }
+        Some(Overlay::Output {
+            request,
+            body,
+            scroll,
+        }) => {
+            if let Some(area) = layout.overlay
+                && let Some(heading) = crate::output::title(model, data, *request)
+            {
+                let inner = layout.overlay_rows;
+                let title = clip(&heading, area.width.saturating_sub(4));
+                frame.render_widget(Clear, area);
+                frame.render_widget(
+                    pane(model.look)
+                        .border_style(theme::focused_border())
+                        .title(Span::styled(format!(" {title} "), theme::tool())),
+                    area,
+                );
+                let lines = body.lines(inner.width);
+                let start =
+                    usize::from(*scroll).min(lines.len().saturating_sub(usize::from(inner.height)));
+                let rows: Vec<_> = lines
+                    .into_iter()
+                    .skip(start)
+                    .take(usize::from(inner.height))
+                    .map(Line::from)
+                    .collect();
+                frame.render_widget(Paragraph::new(rows), inner);
             }
         }
         Some(Overlay::Details { target, scroll }) => {
@@ -803,6 +865,31 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     (title, project, state.to_owned(), style)
 }
 
+fn visible_rows(model: &Model, area: Rect, len: usize) -> (usize, usize) {
+    let scroll = usize::from(model.scroll.min(n16(len).saturating_sub(area.height)));
+    let end = len.saturating_sub(scroll);
+    (end.saturating_sub(usize::from(area.height)), end)
+}
+
+/// Hit-test the same wrapped rows as the transcript, never the text of a message.
+pub fn omitted_at(
+    model: &Model,
+    data: &Data,
+    area: Rect,
+    y: u16,
+) -> Option<botd_client::domain::ItemId> {
+    let mirror = data.mirror(model)?;
+    if mirror.elided.is_empty() {
+        return None;
+    }
+    let out = transcript::lines(mirror, area.width, model.output_expanded());
+    let (start, end) = visible_rows(model, area, out.lines.len());
+    let at = start + usize::from(y.checked_sub(area.y)?);
+    out.omitted
+        .into_iter()
+        .find_map(|(rows, id)| (at < end && rows.contains(&at)).then_some(id))
+}
+
 fn conversation(
     frame: &mut Frame,
     model: &Model,
@@ -881,10 +968,8 @@ fn conversation(
 
     let area = layout.transcript;
     let lines = transcript_lines(model, data, area.width);
-    let height = usize::from(area.height);
-    let scroll = usize::from(model.scroll.min(max_scroll(model, data, layout)));
-    let end = lines.len().saturating_sub(scroll);
-    let start = end.saturating_sub(height);
+    let (start, end) = visible_rows(model, area, lines.len());
+    let scroll = lines.len() - end;
     let shown: Vec<Line> = lines[start..end].to_vec();
     frame.render_widget(Paragraph::new(shown), area);
     if scroll > 0 && area.height > 0 {

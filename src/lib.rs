@@ -14,6 +14,7 @@ mod contacts;
 mod edit;
 mod model;
 mod notify;
+mod output;
 mod rex;
 mod runtime;
 mod side;
@@ -31,6 +32,7 @@ pub use model::{
     Register, Screen,
 };
 pub use notify::Notices;
+pub use output::{OutputBody, OutputRequest};
 pub use rex::{Wanted, wanted};
 pub use runtime::run_named;
 pub use runtime::{Setup, run, run_on};

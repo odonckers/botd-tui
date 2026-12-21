@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use botd_client::ThreadMirror;
 use botd_client::domain::{
-    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemResult, ItemStatus,
-    Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId, TurnOutcome,
-    TurnPhase,
+    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult,
+    ItemStatus, Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId,
+    TurnOutcome, TurnPhase,
 };
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -15,8 +15,8 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::theme::{self, bold, dim};
 
-/// Lines of command or tool output shown under the item.
-const OUTPUT_LINES: usize = 4;
+/// Wrapped rows reserved for a folded result.
+const OUTPUT_LINES: usize = 2;
 /// Lines of reasoning shown before it is cut.
 const REASONING_LINES: usize = 3;
 
@@ -126,12 +126,20 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 }
 
 /// Lines out, each with a prefix on its first line and an indent after.
-struct Out {
+pub struct Out {
+    pub omitted: Vec<(std::ops::Range<usize>, ItemId)>,
+    expanded: bool,
     width: usize,
-    lines: Vec<Line<'static>>,
+    pub lines: Vec<Line<'static>>,
 }
 
 impl Out {
+    fn omitted(&mut self, id: ItemId) {
+        let start = self.lines.len();
+        self.text("  ⎿ ", "output omitted", dim());
+        self.omitted.push((start..self.lines.len(), id));
+    }
+
     fn text(&mut self, first: &str, text: &str, style: Style) {
         self.text_styled(first, Style::new(), text, style);
     }
@@ -207,6 +215,62 @@ impl Out {
         }
     }
 
+    fn output(&mut self, text: &str, tail: bool) {
+        let text = text.trim_end();
+        if text.is_empty() {
+            return;
+        }
+        // Bound work before wrapping, even for a log with no line breaks.
+        let limit = self.width * OUTPUT_LINES * 2;
+        let preview = if self.expanded {
+            text
+        } else if tail {
+            text.char_indices()
+                .rev()
+                .nth(limit)
+                .map_or(text, |(at, ch)| &text[at + ch.len_utf8()..])
+        } else {
+            text.char_indices()
+                .nth(limit)
+                .map_or(text, |(at, _)| &text[..at])
+        };
+        let safe: String = preview
+            .chars()
+            .map(|c| match c {
+                '\n' | '\t' => c,
+                c if c.is_control() => ' ',
+                c => c,
+            })
+            .collect();
+        let rows = wrap(&safe, self.width.saturating_sub(4));
+        let cut = if self.expanded {
+            0
+        } else {
+            rows.len().saturating_sub(OUTPUT_LINES)
+        };
+        let (start, end) = if tail {
+            (cut, rows.len())
+        } else {
+            (0, rows.len() - cut)
+        };
+        for (n, row) in rows[start..end].iter().enumerate() {
+            let prefix = if n == 0 { "  ⎿ " } else { "    " };
+            self.lines
+                .push(Line::styled(format!("{prefix}{row}"), dim()));
+        }
+        if cut > 0 || preview.len() < text.len() {
+            self.text(
+                "    ",
+                if tail {
+                    "… earlier output folded"
+                } else {
+                    "… more output folded"
+                },
+                dim(),
+            );
+        }
+    }
+
     fn blank(&mut self) {
         if self.lines.last().is_some_and(|l| l.width() > 0) {
             self.lines.push(Line::default());
@@ -214,15 +278,36 @@ impl Out {
     }
 }
 
+/// Whether the conversation contains output the user can inspect.
+pub fn has_output(mirror: &ThreadMirror) -> bool {
+    mirror
+        .streaming
+        .iter()
+        .any(|s| s.channel == DeltaChannel::CommandOutput)
+        || mirror.stream.thread().is_some_and(|thread| {
+            thread.items().iter().any(|item| {
+                !mirror.elided.contains(&item.id())
+                    && crate::tasks::reach(item).is_none()
+                    && match item.result() {
+                        Some(ItemResult::Command { output, .. }) => !output.is_empty(),
+                        Some(ItemResult::Tool { output, .. }) => !output.is_null(),
+                        None => false,
+                    }
+            })
+        })
+}
+
 /// The conversation of `mirror`, wrapped to `width`.
-pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
+pub fn lines(mirror: &ThreadMirror, width: u16, expanded: bool) -> Out {
     let mut out = Out {
+        omitted: Vec::new(),
+        expanded,
         width: usize::from(width).max(8),
         lines: Vec::new(),
     };
     let Some(thread) = mirror.stream.thread() else {
         out.text("", "Waiting for the session…", dim());
-        return out.lines;
+        return out;
     };
     let mut items: HashMap<TurnId, Vec<&Item>> = HashMap::new();
     for item in thread.items() {
@@ -270,7 +355,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
                     out.clipped("  ", &streaming.text, REASONING_LINES, true);
                 }
                 DeltaChannel::CommandOutput => {
-                    out.clipped("  ⎿ ", &streaming.text, OUTPUT_LINES, true);
+                    out.output(&streaming.text, true);
                 }
             }
         }
@@ -306,7 +391,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16) -> Vec<Line<'static>> {
             TurnPhase::WaitingOnUser | TurnPhase::Completed | TurnPhase::Cancelled => {}
         }
     }
-    out.lines
+    out
 }
 
 fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
@@ -341,14 +426,18 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
                 out.marked(status, "$ ", command, bold());
                 match item.result() {
                     Some(ItemResult::Command { output, exit_code }) => {
-                        out.clipped("  ⎿ ", output, OUTPUT_LINES, true);
+                        if mirror.elided.contains(&item.id()) {
+                            out.omitted(item.id());
+                        } else {
+                            out.output(output, true);
+                        }
                         if let Some(code) = exit_code.filter(|c| *c != 0) {
                             out.text("    ", &format!("exit {code}"), dim());
                         }
                     }
                     _ => {
                         if let Some(text) = streamed(DeltaChannel::CommandOutput) {
-                            out.clipped("  ⎿ ", text, OUTPUT_LINES, true);
+                            out.output(text, true);
                         }
                     }
                 }
@@ -356,11 +445,29 @@ fn item_lines(out: &mut Out, mirror: &ThreadMirror, item: &Item) {
             HarnessContent::Tool { name, input } => {
                 out.blank();
                 let summary = input_summary(input);
-                out.marked(status, &format!("{name} "), &summary, Style::new());
+                let width = u16::try_from(out.width).unwrap_or(u16::MAX);
+                let label = crate::view::clip(name, width / 2);
+                let room = width.saturating_sub(crate::view::text_width(&label) + 3);
+                if out.expanded && label != *name {
+                    out.marked(status, "", name, theme::tool());
+                    out.text("  ", &summary, Style::new());
+                } else {
+                    let target = if out.expanded {
+                        summary
+                    } else {
+                        crate::view::clip(&summary, room)
+                    };
+                    out.marked(status, &format!("{label} "), &target, Style::new());
+                }
                 if let Some(ItemResult::Tool { output, is_error }) = item.result() {
-                    let text = output_text(output);
-                    let first = if *is_error { "  ⎿ error: " } else { "  ⎿ " };
-                    out.clipped(first, &text, OUTPUT_LINES, false);
+                    if *is_error {
+                        out.text("  ", "error", theme::error());
+                    }
+                    if mirror.elided.contains(&item.id()) {
+                        out.omitted(item.id());
+                    } else if !output.is_null() {
+                        out.output(&output_text(output), false);
+                    }
                 }
             }
             HarnessContent::FileChange { files } => {
@@ -574,7 +681,7 @@ pub fn input_summary(input: &serde_json::Value) -> String {
             }
         }
     }
-    first_line(&input.to_string())
+    input.as_str().map(first_line).unwrap_or_default()
 }
 
 pub fn output_text(output: &serde_json::Value) -> String {
