@@ -21,6 +21,8 @@ pub struct Config {
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Tui {
+    /// The split v0.2.0 daemon serves without a subcommand.
+    pub legacy_autostart: bool,
     /// `auto` uses Rex when `REX_BLOCK` is set; `off` never does.
     pub rex: Rex,
     /// The lines drawn around the panes.

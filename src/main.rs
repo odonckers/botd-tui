@@ -33,13 +33,14 @@ fn run(cli: Cli) -> Result<(), String> {
         return Err("botui needs a terminal; script botd with `botd` itself".to_owned());
     }
     let own = config::Config::path().ok_or("neither XDG_CONFIG_HOME nor HOME is set")?;
-    let setup = Setup::from_config(&config::Config::load(&own)?);
+    let settings = config::Config::load(&own)?;
+    let setup = Setup::from_config(&settings);
     let paths = XdgPaths::from_env().map_err(|e| e.to_string())?;
     let botd = botd_config(&paths)?;
     let host = Host::pick(&botd, &paths, cli.host.as_deref()).map_err(|e| e.to_string())?;
     let directory = (host.name.clone(), botd.hosts.keys().cloned().collect());
     let remote = host.name != LOCAL;
-    let options = options(&paths, host);
+    let options = options(&paths, host, settings.tui.legacy_autostart);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -106,11 +107,11 @@ fn botd_config(paths: &XdgPaths) -> Result<botd_config::Config, String> {
 }
 
 /// The host's routes, and how to start botd on its socket when none runs.
-fn options(paths: &XdgPaths, host: Host) -> ConnectOptions {
+fn options(paths: &XdgPaths, host: Host, legacy: bool) -> ConnectOptions {
     let socket_route = host.routes.iter().any(|r| matches!(r, Route::Socket(_)));
     ConnectOptions {
         autostart: (host.autostart && socket_route)
-            .then(|| autostart(paths))
+            .then(|| autostart(paths, legacy))
             .flatten(),
         routes: host.routes,
         name: format!("botui {}", env!("CARGO_PKG_VERSION")),
@@ -120,10 +121,15 @@ fn options(paths: &XdgPaths, host: Host) -> ConnectOptions {
 /// botd from `PATH`, which botd-client starts detached when no daemon
 /// answers on the socket route, with only the directories that place
 /// its socket, logging to botd's log folder.
-fn autostart(paths: &XdgPaths) -> Option<AutoStart> {
+fn autostart(paths: &XdgPaths, legacy: bool) -> Option<AutoStart> {
     Some(AutoStart {
         program: on_path("botd")?,
-        args: Vec::new(),
+        // Both CLIs identify as 0.2.0. Only the split daemon serves without arguments.
+        args: if legacy {
+            Vec::new()
+        } else {
+            vec!["serve".into()]
+        },
         env: [
             "XDG_CONFIG_HOME",
             "XDG_DATA_HOME",

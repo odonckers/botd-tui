@@ -12,7 +12,7 @@ botui --host nas          # a daemon from botd's [hosts]
 botui --host nas attach helper@home  # exact address on the selected daemon
 ```
 
-botui starts `botd` from your `PATH` when no daemon answers on the local socket and the host allows autostart. `man botui` lists every option.
+botui starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
 
 ## Contacts
 
@@ -30,6 +30,7 @@ botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` 
 
 ```toml
 [tui]
+legacy_autostart = false  # true only for the split v0.2.0 release
 avatars = "still"   # "still", "animate" or "text"
 rex = "auto"        # "auto" uses Rex when REX_BLOCK is set; "off" never does
 border = "rounded"  # "rounded", "plain", "thick", "double" or "none"
@@ -61,3 +62,14 @@ skip_when_visible = true   # tell the server which thread is on screen
 ## Develop
 
 See `AGENTS.md` for the rules and commands. Commits follow Conventional Commits.
+
+### Checking local startup on Linux
+
+The Linux test suite uses Python 3's standard library to run botui in a disposable pseudo-terminal against a failing launcher. To exercise a real daemon too, build botui with `cargo build --locked`, put PostgreSQL 16 or newer tools (including `initdb`) on `PATH` and run as a non-root user.
+
+```sh
+python3 tests/cold_start.py target/debug/botui /path/to/current/botd
+python3 tests/cold_start.py target/debug/botui /path/to/v0.2.0/botd --legacy
+```
+
+Each run uses a temporary home and XDG directories, opens the sessions picker twice, checks for one launch and stops its own daemon.
