@@ -2834,3 +2834,47 @@ fn a_draft_waits_for_an_explicit_send_after_a_transient_disconnect() {
         }]
     );
 }
+
+#[test]
+fn disconnected_and_read_only_clients_drop_queued_notification_content() {
+    for status in [
+        Status::Disconnected {
+            reason: "offline".into(),
+        },
+        Status::Connected {
+            server: "botd".into(),
+            role: Role::Observer,
+            log_id: LogId::from_u128(1),
+        },
+    ] {
+        let mut ui = Ui::new(120, 30);
+        ui.with_session(&running("example"));
+        ui.status = status;
+        let notice = serde_json::from_str(
+            r#"{"event":"decision","at":1780308001123,"title":"private message","bot":"scout"}"#,
+        )
+        .unwrap();
+        ui.send(Event::Notified(notice));
+        assert!(!ui.shows("private message"));
+    }
+}
+
+#[test]
+fn an_unconfirmed_message_never_reenters_the_sendable_draft() {
+    for starting in [false, true] {
+        let mut ui = Ui::new(120, 30);
+        if starting {
+            start_session(&mut ui, "do this once");
+        } else {
+            ui.with_session(&running("example"));
+            ui.keys("<down><enter>ido this once<enter>");
+        }
+        assert_eq!(ui.effects.len(), 1);
+        ui.send(Event::Failed("unrelated tool error".into()));
+        ui.send(Event::MessageUnconfirmed { starting });
+        assert!(ui.shows("Send unconfirmed"));
+        assert!(ui.model.draft().is_none_or(|d| d.text.is_empty()));
+        ui.keys("<enter>");
+        assert_eq!(ui.effects.len(), 1);
+    }
+}

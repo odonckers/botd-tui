@@ -1,6 +1,7 @@
 //! The runtime: the terminal, the event loop and the effects.
 
 mod directory;
+mod input;
 mod portraits;
 #[cfg(test)]
 mod resume_tests;
@@ -159,6 +160,12 @@ async fn thread_changed(followed: &mut Option<(ThreadId, Subscription<ThreadMirr
     }
 }
 
+fn spinner() -> tokio::time::Interval {
+    let mut spin = tokio::time::interval(SPIN);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    spin
+}
+
 async fn interact(
     client: Client,
     setup: Setup,
@@ -173,13 +180,11 @@ async fn interact(
     let mut picker = directory::Picker::default();
     let mut pictures = portraits::Pictures::detect(setup.look.color, setup.avatars);
     let (events, mut inbox) = mpsc::unbounded_channel();
-    read_input(events.clone());
+    let mut keys = input::Input::start(&status);
     forward_notices(&client, setup.notices.clone(), events.clone());
     let mut shell = client.subscribe_shell();
 
-    // One clock for the spinner, so other events do not hold it back.
-    let mut spin = tokio::time::interval(SPIN);
-    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut spin = spinner();
     let mut presence = Presence::start(&client, &model, setup.notices.skip_when_visible);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -199,6 +204,7 @@ async fn interact(
             };
             terminal_link.check(&authority, &status.borrow(), &data, &mut io::stdout())?;
             terminal.draw(&mut model, &data, &mut pictures, presence.focused)?;
+            keys.drawn(&model, &data, &status);
             terminal_link.sync(&model, &data, &mut io::stdout());
             crate::view::animating(&model, &data)
         };
@@ -211,6 +217,7 @@ async fn interact(
                 }
                 Some(Event::Changed)
             }
+            event = keys.next() => event,
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
             changed = thread_changed(&mut followed) => changed.then_some(Event::Changed),
@@ -233,8 +240,7 @@ async fn interact(
             pictures.invalidate();
         }
         connection = latest;
-        let input = presence.hears(&event);
-        let (effects, projects) = {
+        let (effects, projects, input) = {
             let shell_view = shell.view();
             let thread_view = followed.as_ref().map(|(_, s)| s.view());
             let data = Data {
@@ -243,26 +249,23 @@ async fn interact(
                 status: &connection,
             };
             terminal_link.check(&authority, &connection, &data, &mut io::stdout())?;
-            if let Event::Notified(notice) = &event {
-                show(&setup.notices, notice);
-            }
+            let event = keys.validate(event, changed_connection, &model, &data, &setup.notices);
+            let input = presence.hears(&event);
             let effects = crate::update::step(&mut model, event, &data);
             let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
-            (effects, projects)
+            (effects, projects, input)
         };
         if input || presence.viewing != presence.wanted_viewing(&model) {
             presence.tell(&client, &model);
         }
-        apply(
-            effects,
-            &mut terminal,
-            &mut terminal_link,
-            &client,
-            &events,
-            &projects,
-            model.directory.opened.as_ref(),
-        )
-        .await;
+        let dispatch = Dispatch {
+            client: &client,
+            events: &events,
+            projects: &projects,
+            opened: model.directory.opened.as_ref(),
+            connection: &status,
+        };
+        apply(effects, &mut terminal, &mut terminal_link, dispatch).await;
         if model.quit {
             // The person quit: nothing to bring back after a restart.
             terminal_link.resume(None, &mut io::stdout());
@@ -272,16 +275,22 @@ async fn interact(
     Ok(())
 }
 
+struct Dispatch<'a> {
+    client: &'a Client,
+    events: &'a mpsc::UnboundedSender<Event>,
+    projects: &'a [ProjectSummary],
+    opened: Option<&'a crate::contacts::Opened>,
+    connection: &'a tokio::sync::watch::Receiver<Status>,
+}
+
 /// Carries out what the update asked for.
 async fn apply(
     effects: Vec<Effect>,
     terminal: &mut Screen,
     terminal_link: &mut Link,
-    client: &Client,
-    events: &mpsc::UnboundedSender<Event>,
-    projects: &[ProjectSummary],
-    opened: Option<&crate::contacts::Opened>,
+    dispatch: Dispatch<'_>,
 ) {
+    let events = dispatch.events;
     for effect in effects {
         match effect {
             Effect::Tool(launch) if terminal_link.rex => {
@@ -296,7 +305,7 @@ async fn apply(
                 terminal_link.forget();
             }
             Effect::NewTab(argv) => new_tab(argv, events),
-            effect => perform(client, effect, events, projects, opened),
+            effect => perform(effect, &dispatch),
         }
     }
 }
@@ -592,7 +601,10 @@ const INPUT_POLL: Duration = Duration::from_millis(50);
 
 /// Reads terminal input on its own thread, which blocks, and forwards it.
 /// It stops reading while a tool has the terminal.
-fn read_input(events: mpsc::UnboundedSender<Event>) {
+fn read_input(
+    events: mpsc::UnboundedSender<(input::Frame, Event)>,
+    displayed: tokio::sync::watch::Receiver<input::Frame>,
+) {
     std::thread::spawn(move || {
         loop {
             if PAUSED.load(Ordering::SeqCst) {
@@ -606,6 +618,7 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
                 Ok(false) => continue,
                 Err(_) => return,
             }
+            let frame = displayed.borrow().clone();
             let event = match event::read() {
                 Ok(event::Event::Key(key)) => Event::Key(key),
                 Ok(event::Event::Mouse(mouse)) => Event::Mouse(mouse),
@@ -615,7 +628,7 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
                 Ok(event::Event::FocusLost) => Event::Focus(false),
                 Err(_) => return,
             };
-            if events.send(event).is_err() {
+            if events.send((frame, event)).is_err() {
                 return;
             }
         }
@@ -790,17 +803,10 @@ fn wire_command(command: Command) -> (&'static str, ThreadCommand) {
 }
 
 /// Performs one effect in the background, reporting back as an event.
-fn perform(
-    client: &Client,
-    effect: Effect,
-    events: &mpsc::UnboundedSender<Event>,
-    projects: &[ProjectSummary],
-    opened: Option<&crate::contacts::Opened>,
-) {
-    let client = client.clone();
-    let events = events.clone();
-    let mut connection = client.status();
-    connection.borrow_and_update();
+fn perform(effect: Effect, dispatch: &Dispatch) {
+    let client = dispatch.client.clone();
+    let events = dispatch.events.clone();
+    let mut connection = dispatch.connection.clone();
     match effect {
         Effect::FetchOutput(request) => {
             tokio::spawn(async move {
@@ -816,7 +822,7 @@ fn perform(
             });
         }
         Effect::Send { thread, command } => {
-            let opened = opened.cloned();
+            let opened = dispatch.opened.cloned();
             tokio::spawn(async move {
                 let request = match &command {
                     Command::Answer { request, .. } => Some(*request),
@@ -851,6 +857,7 @@ fn perform(
                 let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
                 if let Err(reason) = accepted(what, outcome) {
                     let event = match unsent {
+                        Some(_) if unknown => Event::MessageUnconfirmed { starting: false },
                         Some(text) => Event::Unsent {
                             thread,
                             text,
@@ -873,16 +880,17 @@ fn perform(
             title,
             prompt,
         } => {
-            let projects = projects.to_vec();
+            let projects = dispatch.projects.to_vec();
             tokio::spawn(async move {
                 let started = tokio::select! {
                     biased;
-                    _ = connection.changed() => Err("connection changed, check for a partial session before retrying".into()),
+                    _ = connection.changed() => Ok(None),
                     result = start(&client, &root, title, prompt, &projects) => result,
                 };
                 let event = match started {
-                    Ok(thread) => Event::Started { root, thread },
-                    Err(e) => Event::Failed(e),
+                    Ok(Some(thread)) => Event::Started { root, thread },
+                    Ok(None) => Event::MessageUnconfirmed { starting: true },
+                    Err(e) => Event::StartFailed(e),
                 };
                 let _ = events.send(event);
             });
@@ -910,7 +918,7 @@ async fn start(
     title: String,
     prompt: String,
     projects: &[ProjectSummary],
-) -> Result<ThreadId, String> {
+) -> Result<Option<ThreadId>, String> {
     // Asked each time: the defaults are live configuration.
     let root = resolve(root)?;
     let root_text = root.to_string_lossy().into_owned();
@@ -967,11 +975,12 @@ async fn start(
             attachments: Vec::new(),
         },
     };
-    accepted(
-        "sending the first message",
-        client.thread_command(thread, command_id(), send).await,
-    )?;
-    Ok(thread)
+    let outcome = client.thread_command(thread, command_id(), send).await;
+    if matches!(outcome, Err(CommandError::OutcomeUnknown)) {
+        return Ok(None);
+    }
+    accepted("sending the first message", outcome)?;
+    Ok(Some(thread))
 }
 
 /// The folder a typed path names, with `~` for the home folder.

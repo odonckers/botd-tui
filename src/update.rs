@@ -89,14 +89,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
 // The runtime saves the hit map from the actual terminal frame.
 pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
     crate::center::reconcile(model, data);
-    let contacts = model.in_contacts();
-    if contacts
-        && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
-            || matches!(event, Event::Paste(_)))
-    {
-        model.directory.intent = None;
-        model.directory.problem = None;
-    }
+    let contacts = prepare_input(model, data, &event);
     let effects = match event {
         Event::Output(key, result) => {
             if let Some(Overlay::Output { request, body, .. }) = &mut model.overlay
@@ -141,15 +134,17 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             vec![]
         }
         Event::Failed(message) => {
-            if let Screen::Draft { root, starting } = &mut model.screen
-                && let Some(prompt) = starting.take()
-            {
-                let draft = model.drafts.entry(DraftKey::New(root.clone())).or_default();
-                draft.cursor = prompt.len();
-                draft.text = prompt;
-            }
             model.notice = Some(message);
-            Vec::new()
+            vec![]
+        }
+        Event::StartFailed(message) => {
+            restore_start(model);
+            model.notice = Some(message);
+            vec![]
+        }
+        Event::MessageUnconfirmed { starting } => {
+            unconfirmed(model, starting);
+            vec![]
         }
         Event::Unsent {
             thread,
@@ -170,7 +165,9 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             key_event(model, key, data)
         }
         Event::Notified(notification) => {
-            model.notice = Some(crate::notify::line(&notification));
+            if data.receives_notices() {
+                model.notification = Some(crate::notify::line(&notification));
+            }
             Vec::new()
         }
         Event::Tick => {
@@ -185,6 +182,38 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
     settle_directory(model, contacts);
     settle(model, data);
     effects
+}
+
+fn prepare_input(model: &mut Model, data: &Data, event: &Event) -> bool {
+    if !data.receives_notices() || matches!(event, Event::Key(_) | Event::Mouse(_)) {
+        model.notification = None;
+    }
+    let contacts = model.in_contacts();
+    if contacts
+        && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
+            || matches!(event, Event::Paste(_)))
+    {
+        model.directory.intent = None;
+        model.directory.problem = None;
+    }
+    contacts
+}
+
+fn restore_start(model: &mut Model) {
+    if let Screen::Draft { root, starting } = &mut model.screen
+        && let Some(prompt) = starting.take()
+    {
+        let draft = model.drafts.entry(DraftKey::New(root.clone())).or_default();
+        draft.cursor = prompt.len();
+        draft.text = prompt;
+    }
+}
+
+fn unconfirmed(model: &mut Model, first: bool) {
+    if first && let Screen::Draft { starting, .. } = &mut model.screen {
+        *starting = None;
+    }
+    model.notice = Some("Send unconfirmed · check history before retrying".into());
 }
 
 fn answer_failed(model: &mut Model, thread: ThreadId, request: RequestId, unknown: bool) {

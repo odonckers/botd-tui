@@ -828,7 +828,8 @@ fn conversation(
     graphics: bool,
 ) -> Option<Slot> {
     let area = layout.transcript_box;
-    let avatar = if area.width >= 26 && area.height > 0 && model.notice.is_none() && !model.panes {
+    let notice = model.visible_notice(data);
+    let avatar = if area.width >= 26 && area.height > 0 && notice.is_none() && !model.panes {
         model.thread().and_then(|thread| {
             let bot = crate::contacts::visible(model, data)
                 .iter()
@@ -850,7 +851,7 @@ fn conversation(
         .width
         .saturating_sub(if avatar.is_some() { 6 } else { 4 });
     let (title, project, state, state_style) = heading(model, data);
-    let mut left = if let Some(notice) = &model.notice {
+    let mut left = if let Some(notice) = notice {
         vec![Span::styled(
             format!(" {} ", clip(notice, room)),
             theme::error().add_modifier(ratatui::style::Modifier::BOLD),
@@ -898,7 +899,7 @@ fn conversation(
     let mut block = conversation_panel(model.look)
         .border_style(edge(model, has_focus))
         .title_top(Line::from(left));
-    if model.notice.is_none()
+    if notice.is_none()
         && !state.is_empty()
         && used + text_width(&state) + 6 <= layout.transcript_box.width
     {

@@ -206,6 +206,7 @@ pub struct Model {
     pub answering: Option<DecisionId>,
     /// The last failure, shown until the next key.
     pub notice: Option<String>,
+    pub(crate) notification: Option<String>,
     pub quit: bool,
 }
 
@@ -216,6 +217,14 @@ pub(crate) enum Submission {
 }
 
 impl Model {
+    pub(crate) fn visible_notice(&self, data: &Data) -> Option<&String> {
+        self.notice.as_ref().or_else(|| {
+            self.notification
+                .as_ref()
+                .filter(|_| data.receives_notices())
+        })
+    }
+
     pub(crate) fn output_expanded(&self) -> bool {
         self.expanded_output.is_some() && self.expanded_output == self.thread()
     }
@@ -256,6 +265,7 @@ impl Model {
             seen_request: None,
             submissions: HashMap::new(),
             notice: None,
+            notification: None,
             quit: false,
         }
     }
@@ -311,6 +321,7 @@ pub enum Event {
     },
     /// A command failed; the text says what and why.
     Failed(String),
+    StartFailed(String),
     AnswerFailed {
         thread: ThreadId,
         request: RequestId,
@@ -322,6 +333,10 @@ pub enum Event {
         thread: ThreadId,
         reason: String,
         text: Option<String>,
+    },
+    /// The server may have committed a message. Never put it back into a draft.
+    MessageUnconfirmed {
+        starting: bool,
     },
     /// A message to `thread` was not sent: `text` goes back to its
     /// composer, and `reason` says why.
@@ -400,6 +415,10 @@ impl<'a> Data<'a> {
         } else {
             None
         }
+    }
+
+    pub(crate) fn receives_notices(&self) -> bool {
+        self.live_shell().is_some() && crate::contacts::operator(self.status)
     }
 
     /// The thread's mirror, if it is the one on screen.
