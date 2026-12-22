@@ -1810,7 +1810,7 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
         [Effect::NewTab(vec![
             "botui".to_owned(),
             "attach".to_owned(),
-            "--thread".to_owned(),
+            "--session".to_owned(),
             THREAD.to_string(),
         ])]
     );
@@ -1930,7 +1930,7 @@ fn the_terminal_hears_the_tab_name_status_and_resume_command() {
         Some(vec![
             "botui".to_owned(),
             "attach".to_owned(),
-            "--thread".to_owned(),
+            "--session".to_owned(),
             THREAD.to_string(),
         ])
     );

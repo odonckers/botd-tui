@@ -55,6 +55,8 @@ Start `botui --host nas attach chief` inside [Rex](https://www.superlogical.com/
 
 These shortcuts use the selected host and full thread ID. They never send a message or create a botd session. The original viewer keeps its draft. New tabs label their window. Splits label only their own block and keep their own status and resume records. A bot rename cannot redirect a restored thread. A deleted thread may no longer be attachable.
 
+For a paired operator, `botui --host nas attach --thread "$THREAD_ID"` requests the host’s management inventory to find bot-owned workers and follow task decisions. Use a daemon that supports `subscribe_management`. If the request fails, botui stops. Observers keep the general view. For a standalone session use `attach --session "$SESSION_ID"`. Tab, split and resume commands preserve that distinction. Opening a bot by name uses the contact directory.
+
 The [Rex CLI](https://www.superlogical.com/rex/docs/reference/cli) receives the full block ID Rex supplies in `REX_BLOCK`. Configured tools also split to the right of that block. Without a full block ID or with `rex = "off"`, the placement shortcuts open the selection here. If the CLI reports an error, the original conversation stays open. To restore a thread after a server restart, Rex must support the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume). An explicit quit clears the restore command.
 
 ## Commands
@@ -114,7 +116,7 @@ skip_when_visible = true   # tell the server which thread is on screen
 `src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. See [Write a front end](https://botd.sh/protocols/front-end) for the protocol. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
 
 1. Pick a host from botd's `[hosts]` with `Host::pick`, and connect with `Client::connect`, naming botd as the autostart command for a socket route.
-2. Wait for the first shell snapshot with `client.subscribe_shell()`. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
+2. Wait for the first shell snapshot with `client.subscribe_shell()` or, for operator thread attachment, `client.subscribe_management()`. Keep the same subscription for live updates. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
 3. Subscribe to the thread on screen with `client.subscribe_thread`, which keeps a `ThreadMirror` of it up to date. Paired contacts use `subscribe_contact` and wait for a live mirror.
 4. Send what the person does as commands (`thread_command`, `project_command`), each under a fresh `command_id()`.
 

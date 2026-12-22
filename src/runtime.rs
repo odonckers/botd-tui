@@ -15,9 +15,9 @@ use std::time::Duration;
 use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::protocol::{CommandOutcome, ProjectSummary};
+use botd_client::protocol::{CommandOutcome, ProjectSummary, ShellSnapshot};
 use botd_client::{
-    Client, CommandError, Status, Subscription, SyncState, ThreadMirror, command_id,
+    Client, CommandError, ShellMirror, Status, Subscription, SyncState, ThreadMirror, command_id,
 };
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
@@ -84,10 +84,66 @@ pub async fn run_on(
     run_named(client, home, thread, setup, None, Vec::new(), None).await
 }
 
+/// Keep the initial inventory and its updates on the same connection and
+/// subscription. The contact picker always makes its own directory calls.
+pub struct Workspace {
+    client: Client,
+    shell: Subscription<ShellMirror>,
+}
+
+impl From<Client> for Workspace {
+    fn from(client: Client) -> Self {
+        let shell = client.subscribe_shell();
+        Self { client, shell }
+    }
+}
+
+impl Workspace {
+    /// An explicit operator thread lookup may need bot-owned task records.
+    /// Normal sessions, contacts and observers keep the general shell.
+    pub fn for_command(client: Client, command: Option<&crate::cli::Command>) -> Self {
+        if manages_threads(client.role(), command) {
+            let shell = client.subscribe_management();
+            Self { client, shell }
+        } else {
+            client.into()
+        }
+    }
+
+    /// The shell, once its first snapshot arrived.
+    pub async fn initial_inventory(&mut self) -> Result<ShellSnapshot, String> {
+        let shell = &mut self.shell;
+        let view = tokio::time::timeout(
+            Duration::from_secs(20),
+            shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),
+        )
+        .await
+        .map_err(|_| "the server sent no shell snapshot".to_owned())?
+        .map_err(|_| "the connection closed".to_owned())?;
+        match (&view.sync, &view.mirror) {
+            (SyncState::Failed(_), _) => Err("shell unavailable".into()),
+            (_, Some(mirror)) => Ok(mirror.shell.clone()),
+            (_, None) => Err("the server sent no shell snapshot".to_owned()),
+        }
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+}
+
+fn manages_threads(
+    role: botd_client::protocol::Role,
+    command: Option<&crate::cli::Command>,
+) -> bool {
+    role == botd_client::protocol::Role::Operator
+        && matches!(command, Some(crate::cli::Command::Attach(attach)) if attach.thread.is_some())
+}
+
 /// As `run_on`, with display names from the caller's existing host selection.
 /// Only the supplied client is used. Other configured hosts are never probed.
 pub async fn run_named(
-    client: Client,
+    workspace: impl Into<Workspace>,
     home: String,
     thread: Option<ThreadId>,
     setup: Setup,
@@ -95,6 +151,8 @@ pub async fn run_named(
     known_hosts: Vec<String>,
     requested: Option<String>,
 ) -> io::Result<()> {
+    let workspace = workspace.into();
+    let client = &workspace.client;
     let mut status = client.status();
     if !matches!(
         *status.borrow_and_update(),
@@ -106,7 +164,7 @@ pub async fn run_named(
         return Err(io::Error::other("no active reader connection"));
     }
     let initial = if let Some(name) = requested {
-        let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(&client, name))
+        let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(client, name))
             .await
             .map_err(|_| io::Error::other("contact lookup timed out"))?
             .map_err(io::Error::other)?;
@@ -142,7 +200,7 @@ pub async fn run_named(
         return Err(io::Error::other("connection changed during startup"));
     }
     interact(
-        client,
+        workspace,
         setup,
         model,
         terminal_link,
@@ -167,7 +225,7 @@ fn spinner() -> tokio::time::Interval {
 }
 
 async fn interact(
-    client: Client,
+    workspace: Workspace,
     setup: Setup,
     mut model: Model,
     mut terminal_link: Link,
@@ -175,6 +233,7 @@ async fn interact(
     mut followed: Option<(ThreadId, Subscription<ThreadMirror>)>,
     mut status: tokio::sync::watch::Receiver<botd_client::Status>,
 ) -> io::Result<()> {
+    let Workspace { client, mut shell } = workspace;
     let authority = status.borrow().clone();
     let mut connection = authority.clone();
     let mut picker = directory::Picker::default();
@@ -182,7 +241,6 @@ async fn interact(
     let (events, mut inbox) = mpsc::unbounded_channel();
     let mut keys = input::Input::start(&status);
     forward_notices(&client, setup.notices.clone(), events.clone());
-    let mut shell = client.subscribe_shell();
 
     let mut spin = spinner();
     let mut presence = Presence::start(&client, &model, setup.notices.skip_when_visible);

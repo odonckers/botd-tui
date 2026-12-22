@@ -44,7 +44,11 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     let tab = bot
         .map(|b| b.name.clone())
         .or_else(|| thread.map(|t| t.title.clone()));
-    let resume = model.directory.opened.is_none().then(|| attach(model, id));
+    let resume = model
+        .directory
+        .opened
+        .is_none()
+        .then(|| attach(model, shell, id));
     let mut status = Vec::new();
     if let Some(thread) = thread {
         status.push(report(
@@ -93,12 +97,21 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
 }
 
 /// Thread identity survives a bot rename and cannot follow a reused bot name.
-pub fn attach(model: &Model, id: ThreadId) -> Vec<String> {
+pub fn attach(model: &Model, shell: &ShellSnapshot, id: ThreadId) -> Vec<String> {
     let mut args = vec!["botui".into()];
     if let Some(alias) = &model.host_name {
         args.push(format!("--host={alias}"));
     }
-    args.extend(["attach".into(), "--thread".into(), id.to_string()]);
+    // Opening a plain session in another pane must not opt a paired
+    // operator into task administration.
+    let selector = if shell.thread(id).is_some_and(|t| t.bot.is_some())
+        || shell.bots.iter().any(|b| b.standing_thread == Some(id))
+    {
+        "--thread"
+    } else {
+        "--session"
+    };
+    args.extend(["attach".into(), selector.into(), id.to_string()]);
     args
 }
 

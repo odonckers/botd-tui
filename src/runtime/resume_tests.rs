@@ -280,3 +280,33 @@ fn a_changed_authority_or_refusal_retires_resume_before_any_more_input() {
         expect(&mut out, None);
     }
 }
+
+#[test]
+fn only_an_operator_requesting_a_thread_uses_management_inventory() {
+    use crate::cli::Cli;
+    use clap::Parser as _;
+
+    let id = ID.to_string();
+    for args in [
+        vec!["botui", "--host", "nas"],
+        vec!["botui", "--host", "nas", "attach", "chief"],
+        vec!["botui", "--host", "nas", "attach", "chief@nas"],
+        vec!["botui", "--host", "nas", "attach", "--session", &id],
+    ] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(!super::manages_threads(
+            Role::Operator,
+            cli.command.as_ref()
+        ));
+    }
+
+    let (mut model, view, _) = standing();
+    model.host_name = Some("nas".into());
+    let shell = view.mirror.unwrap().shell;
+    let cli = Cli::try_parse_from(crate::rex::attach(&model, &shell, ID)).unwrap();
+    assert_eq!(cli.host.as_deref(), Some("nas"));
+    assert!(super::manages_threads(Role::Operator, cli.command.as_ref()));
+    for role in [Role::Observer, Role::Agent, Role::Unknown] {
+        assert!(!super::manages_threads(role, cli.command.as_ref()));
+    }
+}

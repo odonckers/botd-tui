@@ -580,7 +580,10 @@ fn open_viewer(model: &mut Model, data: &Data, split: Option<crate::Split>) -> V
         return Vec::new();
     }
     model.overlay = None;
-    let argv = crate::rex::attach(model, id);
+    let Some(shell) = data.shell() else {
+        return Vec::new();
+    };
+    let argv = crate::rex::attach(model, shell, id);
     vec![match split {
         Some(direction) => Effect::Split { direction, argv },
         None => Effect::NewTab(argv),

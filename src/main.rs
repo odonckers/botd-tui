@@ -4,18 +4,14 @@ use std::ffi::OsString;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use botd_client::domain::ThreadId;
 use botd_client::protocol::{ShellSnapshot, ThreadSummary};
-use botd_client::{AutoStart, Client, ConnectOptions, Host, LOCAL, Route, SyncState};
+use botd_client::{AutoStart, Client, ConnectOptions, Host, LOCAL, Route};
 use botd_config::{Dir, XdgPaths};
 use botd_tui::cli::{Attach, Cli, Command};
-use botd_tui::{Setup, config};
+use botd_tui::{Setup, Workspace, config};
 use clap::Parser;
-
-/// How long botui waits for the server's first snapshot.
-const PATIENCE: Duration = Duration::from_secs(20);
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -49,7 +45,8 @@ fn run(cli: Cli) -> Result<(), String> {
             let client = Client::connect(options).await.map_err(|e| e.to_string())?;
             let mut connection = client.status();
             let authority = connection.borrow_and_update().clone();
-            let shell = shell(&client).await?;
+            let mut workspace = Workspace::for_command(client, cli.command.as_ref());
+            let shell = workspace.initial_inventory().await?;
             let mut requested = None;
             let (thread, home) = match cli.command {
                 Some(Command::Attach(Attach {
@@ -70,7 +67,8 @@ fn run(cli: Cli) -> Result<(), String> {
                     } else {
                         project_folder()?
                     };
-                    let default = client
+                    let default = workspace
+                        .client()
                         .describe_server()
                         .await
                         .map_err(|e| e.to_string())?
@@ -83,7 +81,7 @@ fn run(cli: Cli) -> Result<(), String> {
                 return Err("connection changed during startup".into());
             }
             let run = botd_tui::run_named(
-                client,
+                workspace,
                 home,
                 thread,
                 setup,
@@ -153,23 +151,6 @@ fn on_path(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|dir| dir.join(name))
         .find(|program| program.is_file())
-}
-
-/// The shell, once its first snapshot arrived.
-async fn shell(client: &Client) -> Result<ShellSnapshot, String> {
-    let mut shell = client.subscribe_shell();
-    let view = tokio::time::timeout(
-        PATIENCE,
-        shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),
-    )
-    .await
-    .map_err(|_| "the server sent no shell snapshot".to_owned())?
-    .map_err(|_| "the connection closed".to_owned())?;
-    match (&view.sync, &view.mirror) {
-        (SyncState::Failed(_), _) => Err("shell unavailable".into()),
-        (_, Some(mirror)) => Ok(mirror.shell.clone()),
-        (_, None) => Err("the server sent no shell snapshot".to_owned()),
-    }
 }
 
 /// The thread `botui attach` names and the project root it opens in, so
