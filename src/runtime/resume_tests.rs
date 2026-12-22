@@ -208,3 +208,59 @@ fn rename_replaces_without_a_clear_and_draft_retires_the_record() {
     );
     expect(&mut out, None);
 }
+
+#[test]
+fn a_changed_authority_or_refusal_retires_resume_before_any_more_input() {
+    let (model, mut shell, original) = standing();
+    for replacement in [
+        Status::Connected {
+            server: "another".into(),
+            log_id: LogId::from_u128(1),
+            role: Role::Operator,
+        },
+        Status::Connected {
+            server: "home".into(),
+            log_id: LogId::from_u128(2),
+            role: Role::Operator,
+        },
+        Status::Connected {
+            server: "home".into(),
+            log_id: LogId::from_u128(1),
+            role: Role::Observer,
+        },
+        original.clone(),
+    ] {
+        let mut link = link();
+        let mut out = Vec::new();
+        let live = Data {
+            shell: &shell,
+            thread: None,
+            status: &original,
+        };
+        link.sync(&model, &live, &mut out);
+        out.clear();
+        for current in [
+            Status::Disconnected {
+                reason: "offline".into(),
+            },
+            Status::Connecting,
+            original.clone(),
+        ] {
+            link.check(&original, &current, &live, &mut out).unwrap();
+            assert_eq!(out, Vec::<u8>::new());
+        }
+        if replacement == original {
+            shell.sync = SyncState::Failed("private diagnostic".into());
+        }
+        let stale = Data {
+            shell: &shell,
+            thread: None,
+            status: &replacement,
+        };
+        assert!(
+            link.check(&original, &replacement, &stale, &mut out)
+                .is_err()
+        );
+        expect(&mut out, None);
+    }
+}

@@ -15,7 +15,9 @@ use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
 use botd_client::protocol::{CommandOutcome, ProjectSummary};
-use botd_client::{Client, CommandError, Subscription, ThreadMirror, command_id};
+use botd_client::{
+    Client, CommandError, Status, Subscription, SyncState, ThreadMirror, command_id,
+};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
@@ -93,7 +95,15 @@ pub async fn run_named(
     requested: Option<String>,
 ) -> io::Result<()> {
     let mut status = client.status();
-    status.borrow_and_update();
+    if !matches!(
+        *status.borrow_and_update(),
+        Status::Connected {
+            role: botd_client::protocol::Role::Operator | botd_client::protocol::Role::Observer,
+            ..
+        }
+    ) {
+        return Err(io::Error::other("no active reader connection"));
+    }
     let initial = if let Some(name) = requested {
         let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(&client, name))
             .await
@@ -127,6 +137,9 @@ pub async fn run_named(
         followed = Some((opened.thread, sub));
         model.directory.opened = Some(opened);
     }
+    if status.has_changed().unwrap_or(true) {
+        return Err(io::Error::other("connection changed during startup"));
+    }
     interact(
         client,
         setup,
@@ -155,7 +168,8 @@ async fn interact(
     mut followed: Option<(ThreadId, Subscription<ThreadMirror>)>,
     mut status: tokio::sync::watch::Receiver<botd_client::Status>,
 ) -> io::Result<()> {
-    let mut connection = status.borrow().clone();
+    let authority = status.borrow().clone();
+    let mut connection = authority.clone();
     let mut picker = directory::Picker::default();
     let mut pictures = portraits::Pictures::detect(setup.look.color, setup.avatars);
     let (events, mut inbox) = mpsc::unbounded_channel();
@@ -183,6 +197,7 @@ async fn interact(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
+            terminal_link.check(&authority, &status.borrow(), &data, &mut io::stdout())?;
             terminal.draw(&mut model, &data, &mut pictures, presence.focused)?;
             terminal_link.sync(&model, &data, &mut io::stdout());
             crate::view::animating(&model, &data)
@@ -218,9 +233,6 @@ async fn interact(
             pictures.invalidate();
         }
         connection = latest;
-        if let Event::Notified(notice) = &event {
-            show(&setup.notices, notice);
-        }
         let input = presence.hears(&event);
         let (effects, projects) = {
             let shell_view = shell.view();
@@ -230,6 +242,10 @@ async fn interact(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
+            terminal_link.check(&authority, &connection, &data, &mut io::stdout())?;
+            if let Event::Notified(notice) = &event {
+                show(&setup.notices, notice);
+            }
             let effects = crate::update::step(&mut model, event, &data);
             let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
             (effects, projects)
@@ -313,6 +329,31 @@ impl Link {
         }
     }
 
+    // Stop before drawing or handling queued replies under a different authority.
+    fn check(
+        &mut self,
+        authority: &Status,
+        current: &Status,
+        data: &Data,
+        out: &mut impl io::Write,
+    ) -> io::Result<()> {
+        let changed = matches!(current, Status::Connected { .. }) && current != authority;
+        let refused = matches!(data.shell.sync, SyncState::Failed(_))
+            || data
+                .thread
+                .is_some_and(|v| matches!(v.sync, SyncState::Failed(_)));
+        if changed || refused {
+            self.resume(None, out);
+            if self.rex && self.sent.tab.is_some() {
+                rex(&["window", "rename", "botui"]);
+            }
+            return Err(io::Error::other(
+                "connection identity changed or access refused, reopen botui",
+            ));
+        }
+        Ok(())
+    }
+
     /// Tells the terminal what changed since the last call.
     fn sync(&mut self, model: &Model, data: &Data, out: &mut impl io::Write) {
         let wanted = crate::rex::wanted(model, data);
@@ -324,11 +365,8 @@ impl Link {
         {
             self.resume(wanted.resume, out);
         }
-        if self.rex
-            && wanted.tab != self.sent.tab
-            && let Some(tab) = &wanted.tab
-        {
-            rex(&["window", "rename", tab]);
+        if self.rex && wanted.tab != self.sent.tab {
+            rex(&["window", "rename", wanted.tab.as_deref().unwrap_or("botui")]);
         }
         if self.rex && wanted.status != self.sent.status {
             let mut out = String::from("\x1b]7501;state=clear\x1b\\");
@@ -726,6 +764,31 @@ fn new_id() -> uuid::Uuid {
     uuid::Uuid::now_v7()
 }
 
+fn wire_command(command: Command) -> (&'static str, ThreadCommand) {
+    match command {
+        Command::Message(text) => (
+            "sending the message",
+            ThreadCommand::SendMessage {
+                turn: TurnId::from_uuid(new_id()),
+                item: ItemId::from_uuid(new_id()),
+                message: UserMessage {
+                    text,
+                    attachments: Vec::new(),
+                },
+            },
+        ),
+        Command::Answer { request, answer } => (
+            "answering",
+            ThreadCommand::AnswerRequest { request, answer },
+        ),
+        Command::Decide { decision, answer } => (
+            "answering",
+            ThreadCommand::AnswerDecision { decision, answer },
+        ),
+        Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
+    }
+}
+
 /// Performs one effect in the background, reporting back as an event.
 fn perform(
     client: &Client,
@@ -736,9 +799,14 @@ fn perform(
 ) {
     let client = client.clone();
     let events = events.clone();
+    let mut connection = client.status();
+    connection.borrow_and_update();
     match effect {
         Effect::FetchOutput(request) => {
             tokio::spawn(async move {
+                if connection.has_changed().unwrap_or(true) {
+                    return;
+                }
                 let read = client.item_output(request.thread, request.item);
                 let body = match tokio::time::timeout(Duration::from_secs(30), read).await {
                     Ok(reply) => crate::OutputBody::received(reply),
@@ -769,28 +837,16 @@ fn perform(
                     });
                     return;
                 }
-                let (what, command) = match command {
-                    Command::Message(text) => (
-                        "sending the message",
-                        ThreadCommand::SendMessage {
-                            turn: TurnId::from_uuid(new_id()),
-                            item: ItemId::from_uuid(new_id()),
-                            message: UserMessage {
-                                text,
-                                attachments: Vec::new(),
-                            },
-                        },
-                    ),
-                    Command::Answer { request, answer } => (
-                        "answering",
-                        ThreadCommand::AnswerRequest { request, answer },
-                    ),
-                    Command::Decide { decision, answer } => (
-                        "answering",
-                        ThreadCommand::AnswerDecision { decision, answer },
-                    ),
-                    Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
-                };
+                if connection.has_changed().unwrap_or(true) {
+                    let _ = events.send(Event::ContactLost {
+                        request,
+                        thread,
+                        reason: "connection changed before sending".into(),
+                        text: unsent,
+                    });
+                    return;
+                }
+                let (what, command) = wire_command(command);
                 let outcome = client.thread_command(thread, command_id(), command).await;
                 let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
                 if let Err(reason) = accepted(what, outcome) {
@@ -819,7 +875,12 @@ fn perform(
         } => {
             let projects = projects.to_vec();
             tokio::spawn(async move {
-                let event = match start(&client, &root, title, prompt, &projects).await {
+                let started = tokio::select! {
+                    biased;
+                    _ = connection.changed() => Err("connection changed, check for a partial session before retrying".into()),
+                    result = start(&client, &root, title, prompt, &projects) => result,
+                };
+                let event = match started {
                     Ok(thread) => Event::Started { root, thread },
                     Err(e) => Event::Failed(e),
                 };

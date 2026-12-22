@@ -47,6 +47,8 @@ fn run(cli: Cli) -> Result<(), String> {
         .map_err(|e| format!("starting the async runtime: {e}"))?
         .block_on(async move {
             let client = Client::connect(options).await.map_err(|e| e.to_string())?;
+            let mut connection = client.status();
+            let authority = connection.borrow_and_update().clone();
             let shell = shell(&client).await?;
             let mut requested = None;
             let (thread, home) = match cli.command {
@@ -77,6 +79,9 @@ fn run(cli: Cli) -> Result<(), String> {
                     (thread.map(|(thread, _)| thread), here)
                 }
             };
+            if *connection.borrow_and_update() != authority {
+                return Err("connection changed during startup".into());
+            }
             let run = botd_tui::run_named(
                 client,
                 home,
@@ -161,7 +166,7 @@ async fn shell(client: &Client) -> Result<ShellSnapshot, String> {
     .map_err(|_| "the server sent no shell snapshot".to_owned())?
     .map_err(|_| "the connection closed".to_owned())?;
     match (&view.sync, &view.mirror) {
-        (SyncState::Failed(e), _) => Err(e.clone()),
+        (SyncState::Failed(_), _) => Err("shell unavailable".into()),
         (_, Some(mirror)) => Ok(mirror.shell.clone()),
         (_, None) => Err("the server sent no shell snapshot".to_owned()),
     }

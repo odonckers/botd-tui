@@ -2746,3 +2746,91 @@ fn session_band_spans_the_row_and_message_gaps_break_the_rule() {
         assert_eq!(buf[(x, row)].symbol(), s.to_string());
     }
 }
+
+#[test]
+fn unavailable_mirrors_hide_private_content_and_block_approvals_and_messages() {
+    for state in [
+        SyncState::Syncing,
+        SyncState::Stale,
+        SyncState::Failed("private diagnostic".into()),
+    ] {
+        for shell in [false, true] {
+            let mut ui = Ui::new(120, 30);
+            let mut events = running("private prompt");
+            events.push(approval());
+            ui.with_session(&events);
+            ui.keys("<down><enter>");
+            assert!(ui.shows("private prompt"));
+            if shell {
+                ui.shell.sync = state.clone();
+            } else {
+                ui.thread.as_mut().unwrap().sync = state.clone();
+            }
+            ui.send(Event::Changed);
+            assert!(!ui.shows("private prompt") && !ui.shows("private diagnostic"));
+            assert!(!ui.shows("Allow this command?"));
+            if shell {
+                assert_eq!(ui.wanted(), botd_tui::Wanted::default());
+            }
+            ui.keys("1ihold this<enter>");
+            assert_eq!(ui.effects, Vec::<Effect>::new());
+            assert_eq!(ui.model.draft().unwrap().text, "hold this");
+        }
+    }
+}
+
+#[test]
+fn an_observer_cannot_answer_or_interrupt_a_live_request() {
+    let mut ui = Ui::new(120, 30);
+    let mut events = running("review changes");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("1<c-c>");
+    assert!(ui.effects.is_empty(), "{:?}", ui.effects);
+}
+
+#[test]
+fn a_delayed_output_reply_stays_hidden_after_the_shell_is_refused() {
+    let mut ui = omitted(120);
+    ui.keys("o");
+    let key = fetch(&mut ui);
+    ui.shell.sync = SyncState::Failed("private diagnostic".into());
+    ui.send(Event::Output(
+        key,
+        botd_tui::OutputBody::Text("sensitive result".into()),
+    ));
+    assert!(ui.model.overlay.is_none());
+    ui.shell.sync = SyncState::Live;
+    ui.send(Event::Changed);
+    assert!(!ui.shows("sensitive result"));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+}
+
+#[test]
+fn a_draft_waits_for_an_explicit_send_after_a_transient_disconnect() {
+    let mut ui = Ui::new(100, 30);
+    ui.with_session(&running("example"));
+    ui.keys("<down><enter>ihold this");
+    let status = ui.status.clone();
+    ui.status = Status::Disconnected {
+        reason: "offline".into(),
+    };
+    ui.keys("<enter>");
+    assert!(!ui.shows("example"));
+    ui.status = status;
+    ui.send(Event::Changed);
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert_eq!(ui.model.draft().unwrap().text, "hold this");
+    ui.keys("<enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Message("hold this".into())
+        }]
+    );
+}

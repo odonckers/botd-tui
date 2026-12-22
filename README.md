@@ -28,6 +28,12 @@ This checkout pins [botd-client](https://github.com/odonckers/botd/tree/main/cra
 
 `botui` starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
 
+## Reconnecting
+
+During a connection loss, botui hides cached conversations and waits for live data before sending messages or approvals. A reconnect to the same server, log and role keeps unsent drafts in memory and keeps pending approvals locked. Press Enter yourself to send a draft.
+
+If the server name, log ID or role changes, or a subscription is refused, botui clears its terminal resume record and closes the view. Reopen botui to select a conversation. Closing discards unsent drafts. Botui never saves them to disk or forwards them to another connection automatically. Check the task history before retrying an interrupted operation.
+
 ## Conversation
 
 At 128 columns the Command Center stays on the left. Press `p` in the transcript or `Ctrl+X p` while writing. Type to search, switch grouping with Ctrl+G, cycle filters with Tab, select with arrows and Enter or tap a row. Escape returns to your draft. Counts cover unarchived sessions on this host. Needs you counts open decisions by session, Working counts running sessions, and `?` or `+` indicates missing or partial information.

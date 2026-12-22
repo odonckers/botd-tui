@@ -705,6 +705,10 @@ fn request_action(model: &mut Model, action: Action, data: &Data) -> Vec<Effect>
     let Some(thread) = model.thread() else {
         return Vec::new();
     };
+    if !crate::contacts::operator(data.status) {
+        model.notice = Some("read only · operator connection required".into());
+        return vec![];
+    }
     let command = match action {
         Action::Interrupt => data
             .mirror(model)
@@ -851,13 +855,8 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
         model.notice = Some("read only · operator connection required".into());
         return vec![];
     }
-    if model.directory.opened.is_some()
-        && (data.mirror(model).is_none()
-            || data
-                .thread
-                .is_none_or(|v| v.sync != botd_client::SyncState::Live))
-    {
-        model.notice = Some("contact offline · reopen to send".into());
+    if data.live_shell().is_none() || (model.thread().is_some() && data.mirror(model).is_none()) {
+        model.notice = Some("waiting for a live conversation".into());
         return vec![];
     }
     let Some(draft) = model.draft() else {

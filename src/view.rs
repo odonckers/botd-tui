@@ -593,7 +593,7 @@ pub fn transcript_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'sta
                 return conversation_rows(model, data, mirror, width).lines;
             }
             let text = match data.thread.map(|v| &v.sync) {
-                Some(SyncState::Failed(e)) => format!("The server refused: {e}"),
+                Some(SyncState::Failed(_)) => "Thread unavailable".to_owned(),
                 _ => "Loading…".to_owned(),
             };
             vec![Line::styled(text, dim())]
@@ -619,7 +619,7 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
 }
 
 /// Produce the ordinary frame and at most one placement for the runtime.
-/// Only a live mirror can claim a slot. Stale views keep their text.
+/// Only a live mirror can claim a slot.
 pub(crate) fn paint(
     frame: &mut Frame,
     model: &Model,

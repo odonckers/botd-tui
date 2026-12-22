@@ -381,15 +381,22 @@ pub struct Data<'a> {
 
 impl<'a> Data<'a> {
     pub fn shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
-        self.shell.mirror.as_ref().map(|m| &m.shell)
+        self.live_shell()
     }
 
     /// Management and navigation actions must not use a cached snapshot.
     pub(crate) fn live_shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
         if self.shell.sync == botd_client::SyncState::Live
-            && matches!(self.status, Status::Connected { .. })
+            && matches!(
+                self.status,
+                Status::Connected {
+                    role: botd_client::protocol::Role::Operator
+                        | botd_client::protocol::Role::Observer,
+                    ..
+                }
+            )
         {
-            self.shell()
+            self.shell.mirror.as_ref().map(|m| &m.shell)
         } else {
             None
         }
@@ -397,8 +404,10 @@ impl<'a> Data<'a> {
 
     /// The thread's mirror, if it is the one on screen.
     pub fn mirror(&self, model: &Model) -> Option<&'a ThreadMirror> {
+        self.live_shell()?;
         let id = model.thread()?;
         self.thread
+            .filter(|v| v.sync == botd_client::SyncState::Live)
             .and_then(|v| v.mirror.as_ref())
             .filter(|m| m.stream.id() == id)
     }
