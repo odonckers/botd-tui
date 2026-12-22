@@ -44,11 +44,7 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     let tab = bot
         .map(|b| b.name.clone())
         .or_else(|| thread.map(|t| t.title.clone()));
-    let resume = model
-        .directory
-        .opened
-        .is_none()
-        .then(|| attach(model, shell, id));
+    let resume = model.directory.opened.is_none().then(|| attach(model, id));
     let mut status = Vec::new();
     if let Some(thread) = thread {
         status.push(report(
@@ -96,29 +92,98 @@ pub fn wanted(model: &Model, data: &Data) -> Wanted {
     }
 }
 
-/// Keep a named connection on the same host, including after a Rex restart.
-pub fn attach(model: &Model, shell: &ShellSnapshot, id: ThreadId) -> Vec<String> {
+/// Thread identity survives a bot rename and cannot follow a reused bot name.
+pub fn attach(model: &Model, id: ThreadId) -> Vec<String> {
+    let mut args = vec!["botui".into()];
     if let Some(alias) = &model.host_name {
-        return vec![
-            "botui".into(),
-            format!("--host={alias}"),
-            "attach".into(),
-            "--thread".into(),
-            id.to_string(),
-        ];
+        args.push(format!("--host={alias}"));
     }
-    match shell.bots.iter().find(|b| b.standing_thread == Some(id)) {
-        Some(bot) => vec!["botui".into(), "attach".into(), bot.name.clone()],
-        None => vec![
-            "botui".into(),
-            "attach".into(),
-            "--thread".into(),
-            id.to_string(),
-        ],
+    args.extend(["attach".into(), "--thread".into(), id.to_string()]);
+    args
+}
+
+/// Placement relative to the viewer that invoked the action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Split {
+    /// Vertical divider.
+    Right,
+    /// Horizontal divider.
+    Below,
+}
+
+/// A full block ID also identifies its containing session. Explicit targeting
+/// prevents a focus change while the CLI starts from moving the split.
+pub(crate) struct Block {
+    id: String,
+    pane: bool,
+}
+
+impl Block {
+    pub(crate) fn parse(id: String, pane: bool) -> Option<Self> {
+        let raw = id.strip_prefix("block:")?;
+        let uuid = uuid::Uuid::try_parse(raw).ok()?;
+        (uuid.hyphenated().to_string() == raw).then_some(Self { id, pane })
+    }
+
+    pub(crate) fn rename(&self, title: &str) -> Vec<String> {
+        let mut args = if self.pane {
+            vec!["block".into(), "rename".into(), self.id.clone()]
+        } else {
+            vec!["window".into(), "rename".into()]
+        };
+        let label = line(title, TITLE_MAX);
+        args.push(if label.is_empty() {
+            APP.to_owned()
+        } else if label.starts_with('-') {
+            format!("{APP} {label}")
+        } else {
+            label
+        });
+        args
+    }
+
+    fn split(&self, direction: Split) -> Vec<String> {
+        vec![
+            "split".into(),
+            "--block".into(),
+            self.id.clone(),
+            match direction {
+                Split::Right => "--split=right".into(),
+                Split::Below => "--split=below".into(),
+            },
+        ]
+    }
+
+    pub(crate) fn viewer(&self, direction: Option<Split>, command: Vec<String>) -> Vec<String> {
+        let mut args = match direction {
+            Some(direction) => {
+                let mut split = self.split(direction);
+                // Rex saves this nonsecret flag with the terminal. A child
+                // labels its block without renaming the whole parent tab.
+                split.extend(["--env".into(), "BOTUI_REX_PANE=1".into()]);
+                split
+            }
+            None => vec!["run".into(), "--session".into(), self.id.clone()],
+        };
+        args.push("--".into());
+        args.extend(command);
+        args
+    }
+
+    pub(crate) fn tool(&self, launch: crate::Launch) -> Vec<String> {
+        let mut args = self.split(Split::Right);
+        args.extend([
+            "--cwd".into(),
+            launch.folder,
+            "--".into(),
+            "sh".into(),
+            "-c".into(),
+            launch.command,
+        ]);
+        args
     }
 }
 
-/// The root record's state for the thread on screen.
 fn root_state(shell: &ShellSnapshot, id: ThreadId, status: ThreadStatus) -> String {
     match status {
         ThreadStatus::Running => "state=working".to_owned(),
@@ -203,6 +268,77 @@ pub fn resume_report(pid: u32, time: u64, argv: Option<&[String]>, token: &str) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const BLOCK: &str = "block:01a10d99-0c06-7795-bf67-798ce4c36a33";
+
+    #[test]
+    fn an_explicit_block_anchors_the_new_pane_and_its_label() {
+        for invalid in ["", "0", "editor", "block:xyz", "--host=other", "block:6a33"] {
+            assert!(Block::parse(invalid.into(), false).is_none());
+        }
+        let tab = Block::parse(BLOCK.into(), false).unwrap();
+        let pane = Block::parse(BLOCK.into(), true).unwrap();
+        assert_eq!(tab.rename("chief"), ["window", "rename", "chief"]);
+        assert_eq!(
+            pane.rename("code\nreview"),
+            ["block", "rename", BLOCK, "code review"]
+        );
+        assert_eq!(
+            pane.rename("--help"),
+            ["block", "rename", BLOCK, "botui --help"]
+        );
+        assert_eq!(
+            pane.viewer(None, vec!["botui".into()]),
+            ["run", "--session", BLOCK, "--", "botui"]
+        );
+        for (direction, flag) in [
+            (Split::Right, "--split=right"),
+            (Split::Below, "--split=below"),
+        ] {
+            let words = vec![
+                "botui".into(),
+                "--host=nas".into(),
+                "attach".into(),
+                "--thread".into(),
+                "id".into(),
+            ];
+            assert_eq!(
+                tab.viewer(Some(direction), words),
+                [
+                    "split",
+                    "--block",
+                    BLOCK,
+                    flag,
+                    "--env",
+                    "BOTUI_REX_PANE=1",
+                    "--",
+                    "botui",
+                    "--host=nas",
+                    "attach",
+                    "--thread",
+                    "id",
+                ]
+            );
+        }
+        assert_eq!(
+            tab.tool(crate::Launch {
+                folder: "/work/demo repo".into(),
+                command: "git diff".into()
+            }),
+            [
+                "split",
+                "--block",
+                BLOCK,
+                "--split=right",
+                "--cwd",
+                "/work/demo repo",
+                "--",
+                "sh",
+                "-c",
+                "git diff"
+            ]
+        );
+    }
 
     #[test]
     fn the_resume_report_matches_the_specifications_example() {

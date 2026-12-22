@@ -1802,8 +1802,9 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
     let mut ui = Ui::new(120, 30);
     ui.with_session(&running("say hi"));
     ui.model.host = Host::Rex;
+    ui.keys("<down>");
     assert!(ui.shows("new tab"), "{}", ui.screen());
-    ui.keys("<down><c-t>");
+    ui.keys("<c-t>");
     assert_eq!(
         ui.effects,
         [Effect::NewTab(vec![
@@ -1823,6 +1824,95 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
     ui.keys("<down><c-t>");
     assert_eq!(ui.effects.len(), 1);
     assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+}
+
+#[test]
+fn rex_pane_actions_only_target_existing_threads_and_leave_the_source_alone() {
+    for (key, label, direction) in [
+        ("<c-r>", "split right", botd_tui::Split::Right),
+        ("<c-o>", "split below", botd_tui::Split::Below),
+    ] {
+        let mut ui = Ui::new(120, 30);
+        with_bot_tasks(&mut ui);
+        ui.model.host = Host::Rex;
+        ui.model.host_name = Some("nas".into());
+        ui.keys(key);
+        assert!(ui.effects.is_empty(), "a new session is not a thread");
+        ui.keys("read the login");
+        assert!(ui.shows(label), "{}", ui.screen());
+        ui.keys(key);
+        assert_eq!(
+            ui.effects,
+            [Effect::Split {
+                direction,
+                argv: vec![
+                    "botui".into(),
+                    "--host=nas".into(),
+                    "attach".into(),
+                    "--thread".into(),
+                    ThreadId::from_u128(81).to_string()
+                ]
+            }]
+        );
+        assert_eq!(ui.model.screen, Screen::Empty);
+        assert_eq!(ui.model.overlay, None);
+    }
+}
+
+#[test]
+fn rex_shortcuts_never_launch_a_stale_selection_or_an_unrelated_picker_action() {
+    for key in ["<c-r>", "<c-o>", "<c-t>"] {
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.model.host = Host::Rex;
+        ui.keys("<down>");
+        ui.shell.sync = SyncState::Stale;
+        ui.keys(key);
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+        assert_eq!(ui.model.screen, Screen::Empty);
+        assert!(!ui.shows("split right"));
+
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.model.host = Host::Rex;
+        ui.keys("<down><enter>P");
+        assert!(!ui.shows("split right"));
+        let palette = ui.model.overlay.clone();
+        assert!(palette.is_some());
+        ui.keys(key);
+        assert_eq!(ui.model.overlay, palette);
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+    }
+}
+
+#[test]
+fn ordinary_terminals_open_the_selected_thread_without_launching_rex() {
+    for key in ["<c-r>", "<c-o>"] {
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.keys("<down>");
+        assert!(!ui.shows("split right"));
+        ui.keys(key);
+        assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+    }
+}
+
+#[test]
+fn a_rex_tab_keeps_the_standing_thread_when_a_bot_is_renamed() {
+    let mut ui = Ui::new(120, 30);
+    with_bot_tasks(&mut ui);
+    ui.model.host = Host::Rex;
+    ui.keys("chief<c-t>");
+    assert_eq!(
+        ui.effects,
+        [Effect::NewTab(vec![
+            "botui".into(),
+            "attach".into(),
+            "--thread".into(),
+            THREAD.to_string()
+        ])]
+    );
 }
 
 #[test]

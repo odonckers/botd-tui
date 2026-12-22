@@ -36,7 +36,7 @@ pub use model::{
 };
 pub use notify::Notices;
 pub use output::{OutputBody, OutputRequest};
-pub use rex::{Wanted, wanted};
+pub use rex::{Split, Wanted, wanted};
 pub use runtime::run_named;
 pub use runtime::{Setup, run, run_on};
 pub use tasks::{CardId, Target};

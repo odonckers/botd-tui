@@ -288,6 +288,8 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
         }
     }
     let live = contexts(model, data);
+    let rex_thread =
+        model.host == Host::Rex && crate::center::selected_thread(model, data).is_some();
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
@@ -320,7 +322,7 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Compose && model.draft_key().is_none())
                 || (matches!(spec.action, Action::Compose | Action::Send) && read_only(data))
                 || (spec.action == Action::WriteContact && !crate::contacts::can_write(model, data))
-                || (spec.action == Action::NewTab && model.host != Host::Rex)
+                || (matches!(spec.action, Action::NewTab | Action::Split(_)) && !rex_thread)
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
                 continue;

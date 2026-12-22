@@ -42,6 +42,21 @@ Tasks appear in a list on the right at 80 columns. The composer uses the termina
 
 Legacy `[tui]` keys `border` and `panes` are accepted and ignored. No file is rewritten. Set `NO_COLOR=1` for monochrome output and ASCII dividers.
 
+## Rex tabs and splits
+
+Start `botui --host nas attach chief` inside [Rex](https://www.superlogical.com/rex/docs/what-is-rex), replacing the host alias and bot name with yours. Keep `botui` on the Rex server’s login PATH. In the Command Center, highlight an existing conversation with the arrows. Use **Ctrl+T** for each bot you want in its own tab. Highlight a worker to follow its progress beside the standing conversation.
+
+| Key | Rex placement |
+| --- | --- |
+| Enter | Current viewer |
+| Ctrl+T | New tab in this Rex session |
+| Ctrl+R | Split to the right of this viewer |
+| Ctrl+O | Split below this viewer |
+
+These shortcuts use the selected host and full thread ID. They never send a message or create a botd session. The original viewer keeps its draft. New tabs label their window. Splits label only their own block and keep their own status and resume records. A bot rename cannot redirect a restored thread. A deleted thread may no longer be attachable.
+
+The [Rex CLI](https://www.superlogical.com/rex/docs/reference/cli) receives the full block ID Rex supplies in `REX_BLOCK`. Configured tools also split to the right of that block. Without a full block ID or with `rex = "off"`, the placement shortcuts open the selection here. If the CLI reports an error, the original conversation stays open. To restore a thread after a server restart, Rex must support the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume). An explicit quit clears the restore command.
+
 ## Commands
 
 Press Ctrl+X for the focused pane’s shortcuts. Use a listed key or tap a row. Escape or an unbound key dismisses the menu. Existing directional keys still move focus. Ctrl+X Home and Ctrl+X End jump to the first and last rows of a conversation or Tasks. In a conversation, Ctrl+X o inspects omitted output and Ctrl+X Ctrl+O toggles available output.
@@ -78,7 +93,7 @@ botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` 
 [tui]
 legacy_autostart = false  # true only for the split v0.2.0 release
 avatars = "still"   # "still", "animate" or "text"
-rex = "auto"        # "auto" uses Rex when REX_BLOCK is set; "off" never does
+rex = "auto"        # "auto" uses a full Rex block ID. "off" disables Rex integration.
 
 [tools]             # run in the folder of the thread on screen; unset means no action
 diff = "git diff {base} | ydiff -s"

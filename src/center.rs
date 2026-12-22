@@ -34,6 +34,14 @@ pub fn focused(model: &Model) -> Option<&Picker> {
     }
 }
 
+pub(crate) fn selected_thread(model: &Model, data: &Data) -> Option<botd_client::domain::ThreadId> {
+    let index = focused(model)?.selected;
+    match rows(model, data).get(index)?.pick {
+        Pick::Thread(id) => Some(id),
+        _ => None,
+    }
+}
+
 /// Rebase before processing input, even if the key beat the mirror's
 /// Changed notification. An absent target is one past the last row until
 /// it returns or the user explicitly moves the highlight.

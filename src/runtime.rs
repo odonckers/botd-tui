@@ -125,7 +125,7 @@ pub async fn run_named(
     model.look = setup.look;
     model.tools = setup.tools.clone();
     let terminal_link = Link::detect(setup.rex);
-    if terminal_link.rex {
+    if terminal_link.rex.is_some() {
         model.host = crate::model::Host::Rex;
     }
     if let Some(thread) = thread {
@@ -292,11 +292,11 @@ async fn apply(
 ) {
     let events = dispatch.events;
     for effect in effects {
-        match effect {
-            Effect::Tool(launch) if terminal_link.rex => {
-                split(launch, events);
+        match (effect, &terminal_link.rex) {
+            (Effect::Tool(launch), Some(block)) => {
+                run_rex(block.tool(launch), events.clone());
             }
-            Effect::Tool(launch) => {
+            (Effect::Tool(launch), None) => {
                 if let Err(reason) = hand_over(terminal, launch).await {
                     let _ = events.send(Event::Failed(reason));
                 }
@@ -304,8 +304,13 @@ async fn apply(
                 // may have replaced the resume record: say both again.
                 terminal_link.forget();
             }
-            Effect::NewTab(argv) => new_tab(argv, events),
-            effect => perform(effect, &dispatch),
+            (Effect::NewTab(argv), Some(block)) => {
+                run_rex(block.viewer(None, argv), events.clone());
+            }
+            (Effect::Split { direction, argv }, Some(block)) => {
+                run_rex(block.viewer(Some(direction), argv), events.clone());
+            }
+            (effect, _) => perform(effect, &dispatch),
         }
     }
 }
@@ -314,18 +319,23 @@ async fn apply(
 /// screen. Rex features need Rex; the resume record needs only a terminal
 /// that gave this process an `OSC7577_TOKEN`.
 struct Link {
-    rex: bool,
+    rex: Option<crate::rex::Block>,
     token: Option<String>,
     sent: crate::rex::Wanted,
 }
 
 impl Link {
     fn detect(allowed: bool) -> Self {
-        let rex = allowed && std::env::var_os("REX_BLOCK").is_some_and(|v| !v.is_empty());
+        let rex = allowed
+            .then(|| std::env::var("REX_BLOCK").ok())
+            .flatten()
+            .and_then(|id| {
+                crate::rex::Block::parse(id, std::env::var("BOTUI_REX_PANE").as_deref() == Ok("1"))
+            });
         Self::new(rex, allowed.then(|| std::env::var(TOKEN).ok()).flatten())
     }
 
-    fn new(rex: bool, token: Option<String>) -> Self {
+    fn new(rex: Option<crate::rex::Block>, token: Option<String>) -> Self {
         let token = token.filter(|t| {
             (22..=64).contains(&t.len())
                 && t.bytes()
@@ -353,8 +363,10 @@ impl Link {
                 .is_some_and(|v| matches!(v.sync, SyncState::Failed(_)));
         if changed || refused {
             self.resume(None, out);
-            if self.rex && self.sent.tab.is_some() {
-                rex(&["window", "rename", "botui"]);
+            if let Some(block) = &self.rex
+                && self.sent.tab.is_some()
+            {
+                run_rex(block.rename("botui"), None);
             }
             return Err(io::Error::other(
                 "connection identity changed or access refused, reopen botui",
@@ -374,10 +386,12 @@ impl Link {
         {
             self.resume(wanted.resume, out);
         }
-        if self.rex && wanted.tab != self.sent.tab {
-            rex(&["window", "rename", wanted.tab.as_deref().unwrap_or("botui")]);
+        if let Some(block) = &self.rex
+            && wanted.tab != self.sent.tab
+        {
+            run_rex(block.rename(wanted.tab.as_deref().unwrap_or("botui")), None);
         }
-        if self.rex && wanted.status != self.sent.status {
+        if self.rex.is_some() && wanted.status != self.sent.status {
             let mut out = String::from("\x1b]7501;state=clear\x1b\\");
             for body in &wanted.status {
                 let _ = write!(out, "\x1b]7501;{body}\x1b\\");
@@ -414,30 +428,6 @@ impl Link {
         self.sent.resume = None;
         self.sent.status = Vec::new();
     }
-}
-
-/// Opens a tool in a Rex split on the right of this block.
-fn split(launch: Launch, events: &mpsc::UnboundedSender<Event>) {
-    let Launch { command, folder } = launch;
-    run_rex(
-        vec![
-            "split".into(),
-            "--cwd".into(),
-            folder,
-            "--".into(),
-            "sh".into(),
-            "-c".into(),
-            command,
-        ],
-        events.clone(),
-    );
-}
-
-/// Opens `argv` in a new Rex tab.
-fn new_tab(argv: Vec<String>, events: &mpsc::UnboundedSender<Event>) {
-    let mut words: Vec<String> = vec!["run".into(), "--".into()];
-    words.extend(argv);
-    run_rex(words, events.clone());
 }
 
 /// Whether the person is using the TUI, as the server last heard it.
@@ -553,11 +543,6 @@ fn write_out(text: &str) {
     let mut out = io::stdout();
     let _ = out.write_all(text.as_bytes());
     let _ = out.flush();
-}
-
-/// Runs `rex` with `args` in the background, ignoring its output.
-fn rex(args: &[&str]) {
-    run_rex(args.iter().map(|&a| a.to_owned()).collect(), None);
 }
 
 /// Runs `rex` with `args` in the background, reporting a failure as a
@@ -896,7 +881,7 @@ fn perform(effect: Effect, dispatch: &Dispatch) {
             });
         }
         // The event loop hands the terminal over itself.
-        Effect::Tool(_) | Effect::NewTab(_) => {}
+        Effect::Tool(_) | Effect::NewTab(_) | Effect::Split { .. } => {}
     }
 }
 

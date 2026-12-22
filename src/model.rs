@@ -366,6 +366,11 @@ pub enum Effect {
     Tool(Launch),
     /// Runs this command in a new Rex tab.
     NewTab(Vec<String>),
+    /// Opens a separate viewer next to the invoking Rex block.
+    Split {
+        direction: crate::rex::Split,
+        argv: Vec<String>,
+    },
 }
 
 /// A thread command, before the runtime mints its ids.

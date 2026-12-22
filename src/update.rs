@@ -570,23 +570,21 @@ fn insert_mode(model: &mut Model) {
     model.focus = Focus::Composer(Mode::Insert);
 }
 
-/// Opens the picker's selected bot or session in a new Rex tab, or here
-/// without Rex.
-fn new_tab(model: &mut Model, data: &Data) -> Vec<Effect> {
-    let Some(Overlay::Picker(picker)) = &model.overlay else {
+fn open_viewer(model: &mut Model, data: &Data, split: Option<crate::Split>) -> Vec<Effect> {
+    let Some(id) = crate::center::selected_thread(model, data) else {
         return Vec::new();
     };
-    let selected = selected_pick(model, data, picker.selected);
-    match (selected, data.shell()) {
-        (Some(Pick::Thread(id)), Some(shell)) if model.host == Host::Rex => {
-            model.overlay = None;
-            vec![Effect::NewTab(crate::rex::attach(model, shell, id))]
-        }
-        _ => {
-            choose(model, Context::Picker, data);
-            Vec::new()
-        }
+    if model.host == Host::Plain {
+        model.overlay = None;
+        open(model, Pick::Thread(id));
+        return Vec::new();
     }
+    model.overlay = None;
+    let argv = crate::rex::attach(model, id);
+    vec![match split {
+        Some(direction) => Effect::Split { direction, argv },
+        None => Effect::NewTab(argv),
+    }]
 }
 
 /// Runs a tool for the thread on screen, or first opens the list of files
@@ -650,7 +648,8 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
             task_action(model, action, data);
         }
         Action::Tool(kind) => return open_tool(model, data, kind),
-        Action::NewTab => return new_tab(model, data),
+        Action::NewTab => return open_viewer(model, data, None),
+        Action::Split(direction) => return open_viewer(model, data, Some(direction)),
         Action::ToggleSide => toggle_side(model),
         Action::FocusNext => focus_next(model),
         Action::Interrupt | Action::Answer(_) => return request_action(model, action, data),
@@ -930,7 +929,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
-        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) => None,
+        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) | Effect::Split { .. } => None,
     } {
         model.drafts.remove(&key);
     }
