@@ -2,6 +2,7 @@
 //! the one the person saw. Keep the displayed target and connection with it.
 use botd_client::Status;
 use botd_client::domain::{DecisionId, RequestId, ThreadId};
+use ratatui::crossterm::event::{KeyEventKind, MouseButton, MouseEventKind};
 use tokio::sync::{mpsc, watch};
 
 use crate::model::{Data, Event, Focus, Model};
@@ -40,6 +41,22 @@ pub(super) struct Input {
     queued: mpsc::UnboundedReceiver<(Frame, Event)>,
 }
 
+// Never replay stale input. Leave an earlier failure visible and don't
+// interrupt the user for pointer motion or key releases.
+fn ignored(event: &Event, model: &Model) -> Event {
+    let action = match event {
+        Event::Key(key) => key.kind != KeyEventKind::Release,
+        Event::Mouse(mouse) => mouse.kind == MouseEventKind::Down(MouseButton::Left),
+        Event::Paste(_) => true,
+        _ => false,
+    };
+    if action && model.notice.is_none() {
+        Event::Failed("Input ignored · check the current session".into())
+    } else {
+        Event::Changed
+    }
+}
+
 impl Input {
     pub(super) fn start(status: &watch::Receiver<Status>) -> Self {
         let (displayed, frames) = watch::channel(Frame {
@@ -70,7 +87,7 @@ impl Input {
             Event::Key(_) | Event::Mouse(_) | Event::Paste(_)
                 if changed || self.displayed.borrow().prompt != Prompt::displayed(model, data) =>
             {
-                Event::Changed
+                ignored(&event, model)
             }
             Event::Notified(notice) => {
                 if changed || !data.receives_notices() {
@@ -83,13 +100,13 @@ impl Input {
         }
     }
 
-    pub(super) async fn next(&mut self) -> Option<Event> {
+    pub(super) async fn next(&mut self, model: &Model) -> Option<Event> {
         let (captured, event) = self.queued.recv().await?;
         if matches!(event, Event::Key(_) | Event::Mouse(_) | Event::Paste(_))
             && (captured.status.has_changed().unwrap_or(true)
                 || captured.prompt != self.displayed.borrow().prompt)
         {
-            return Some(Event::Changed);
+            return Some(ignored(&event, model));
         }
         Some(event)
     }
@@ -98,13 +115,12 @@ impl Input {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::crossterm::event::{
-        KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-    };
+    use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 
     #[tokio::test]
     async fn queued_keys_and_taps_cannot_answer_another_prompt_or_generation() {
         let (status, receiver) = watch::channel(Status::Connecting);
+        let mut model = Model::new(String::new(), (80, 24));
         let first = Prompt {
             thread: ThreadId::from_u128(1),
             request: Some(RequestId::from_u128(2)),
@@ -141,17 +157,40 @@ mod tests {
                 ..first
             }),
         ] {
-            for action in [allow.clone(), tap.clone()] {
+            for action in [allow.clone(), tap.clone(), Event::Paste("private".into())] {
                 send.send((original.clone(), action)).unwrap();
                 input.displayed.send_modify(|f| f.prompt = replacement);
-                assert!(matches!(input.next().await, Some(Event::Changed)));
+                assert!(
+                    matches!(input.next(&model).await, Some(Event::Failed(message)) if message == "Input ignored · check the current session")
+                );
             }
         }
         input.displayed.send_replace(original.clone());
+        // The prompt became visible while the previous frame was current.
+        let earlier = Frame {
+            prompt: None,
+            ..original.clone()
+        };
+        send.send((earlier.clone(), allow.clone())).unwrap();
+        assert!(matches!(input.next(&model).await, Some(Event::Failed(_))));
+        let motion = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Moved,
+            column: 2,
+            row: 3,
+            modifiers: KeyModifiers::NONE,
+        });
+        model.notice = Some("Send unconfirmed".into());
+        send.send((earlier.clone(), allow.clone())).unwrap();
+        assert!(matches!(input.next(&model).await, Some(Event::Changed)));
+        model.notice = None;
+        send.send((earlier, motion)).unwrap();
+        assert!(matches!(input.next(&model).await, Some(Event::Changed)));
         send.send((original.clone(), allow.clone())).unwrap();
-        assert!(matches!(input.next().await, Some(Event::Key(_))));
+        assert!(matches!(input.next(&model).await, Some(Event::Key(_))));
         send.send((original, allow)).unwrap();
         status.send_replace(Status::Connecting);
-        assert!(matches!(input.next().await, Some(Event::Changed)));
+        assert!(
+            matches!(input.next(&model).await, Some(Event::Failed(message)) if message == "Input ignored · check the current session")
+        );
     }
 }

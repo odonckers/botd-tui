@@ -30,7 +30,7 @@ This checkout pins [botd-client](https://github.com/odonckers/botd/tree/main/cra
 
 ## Reconnecting
 
-During a connection loss, botui hides cached conversations and waits for live data before sending messages or approvals. A reconnect to the same server, log and role keeps unsent drafts in memory and keeps pending approvals locked. Press Enter yourself to send a draft. A queued key or tap cannot answer a replacement approval. If a send is unconfirmed, botui leaves the message out of the composer because the server may already have committed it. Check the conversation before sending the same text again.
+During a connection loss, botui hides cached conversations and waits for live data before sending messages or approvals. A reconnect to the same server, log and role keeps unsent drafts in memory and keeps pending approvals locked. Press Enter yourself to send a draft. A queued key or tap cannot answer a replacement approval. If you see “Input ignored”, check the current session and its pending request. The client discards the stale input and never replays it. An earlier error stays visible until you dismiss it. If a send is unconfirmed, botui leaves the message out of the composer because the server may already have committed it. Check the conversation before sending the same text again.
 
 If the server name, log ID or role changes, or a subscription is refused, botui clears its terminal resume record and closes the view. Reopen botui to select a conversation. Closing discards unsent drafts. Botui never saves them to disk or forwards them to another connection automatically. Check the task history before retrying an interrupted operation.
 

@@ -275,7 +275,7 @@ async fn interact(
                 }
                 Some(Event::Changed)
             }
-            event = keys.next() => event,
+            event = keys.next(&model) => event,
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
             changed = thread_changed(&mut followed) => changed.then_some(Event::Changed),
