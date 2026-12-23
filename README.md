@@ -28,6 +28,12 @@ This checkout pins [botd-client](https://github.com/odonckers/botd/tree/main/cra
 
 `botui` starts `botd serve` from your `PATH` when no daemon answers on the local socket and the host allows autostart. If you installed the split v0.2.0 release (separate `bot` and `botd` commands), set `legacy_autostart = true` under `[tui]` to start `botd` without arguments. Already running daemons need no setting. `man botui` lists every option.
 
+## Reconnecting
+
+During a connection loss, botui hides cached conversations and waits for live data before sending messages or approvals. A reconnect to the same server, log and role keeps unsent drafts in memory and keeps pending approvals locked. Press Enter yourself to send a draft. A queued key or tap cannot answer a replacement approval. If a send is unconfirmed, botui leaves the message out of the composer because the server may already have committed it. Check the conversation before sending the same text again.
+
+If the server name, log ID or role changes, or a subscription is refused, botui clears its terminal resume record and closes the view. Reopen botui to select a conversation. Closing discards unsent drafts. Botui never saves them to disk or forwards them to another connection automatically. Check the task history before retrying an interrupted operation.
+
 ## Conversation
 
 At 128 columns the Command Center stays on the left. Press `p` in the transcript or `Ctrl+X p` while writing. Type to search, switch grouping with Ctrl+G, cycle filters with Tab, select with arrows and Enter or tap a row. Escape returns to your draft. Counts cover unarchived sessions on this host. Needs you counts open decisions by session, Working counts running sessions, and `?` or `+` indicates missing or partial information.
@@ -35,6 +41,23 @@ At 128 columns the Command Center stays on the left. Press `p` in the transcript
 Tasks appear in a list on the right at 80 columns. The composer uses the terminal’s black and white palette entries and drops its extra padding on short screens. Use `t` or `Ctrl+X t` to toggle them, or `Ctrl+X l` to focus them at any width. Prompt times are UTC creation times from UUIDv7 item IDs. Other IDs show `--:--`. Replies have no separate timestamp. Small screens stack the byline above the message.
 
 Legacy `[tui]` keys `border` and `panes` are accepted and ignored. No file is rewritten. Set `NO_COLOR=1` for monochrome output and ASCII dividers.
+
+## Rex tabs and splits
+
+Start `botui --host nas attach chief` inside [Rex](https://www.superlogical.com/rex/docs/what-is-rex), replacing the host alias and bot name with yours. Keep `botui` on the Rex server’s login PATH. In the Command Center, highlight an existing conversation with the arrows. Use **Ctrl+T** for each bot you want in its own tab. Highlight a worker to follow its progress beside the standing conversation.
+
+| Key | Rex placement |
+| --- | --- |
+| Enter | Current viewer |
+| Ctrl+T | New tab in this Rex session |
+| Ctrl+R | Split to the right of this viewer |
+| Ctrl+O | Split below this viewer |
+
+These shortcuts use the selected host and full thread ID. They never send a message or create a botd session. The original viewer keeps its draft. New tabs label their window. Splits label only their own block and keep their own status and resume records. A bot rename cannot redirect a restored thread. A deleted thread may no longer be attachable.
+
+For a paired operator, `botui --host nas attach --thread "$THREAD_ID"` requests the host’s management inventory to find bot-owned workers and follow task decisions. Use a daemon that supports `subscribe_management`. If the request fails, botui stops. Observers keep the general view. For a standalone session use `attach --session "$SESSION_ID"`. Tab, split and resume commands preserve that distinction. Opening a bot by name uses the contact directory.
+
+The [Rex CLI](https://www.superlogical.com/rex/docs/reference/cli) receives the full block ID Rex supplies in `REX_BLOCK`. Configured tools also split to the right of that block. Without a full block ID or with `rex = "off"`, the placement shortcuts open the selection here. If the CLI reports an error, the original conversation stays open. To restore a thread after a server restart, Rex must support the [Program Resume Protocol](https://www.superlogical.com/rex/docs/build/program-resume). An explicit quit clears the restore command.
 
 ## Commands
 
@@ -72,7 +95,7 @@ botui reads `$XDG_CONFIG_HOME/botui/config.toml` (`~/.config/botui/config.toml` 
 [tui]
 legacy_autostart = false  # true only for the split v0.2.0 release
 avatars = "still"   # "still", "animate" or "text"
-rex = "auto"        # "auto" uses Rex when REX_BLOCK is set; "off" never does
+rex = "auto"        # "auto" uses a full Rex block ID. "off" disables Rex integration.
 
 [tools]             # run in the folder of the thread on screen; unset means no action
 diff = "git diff {base} | ydiff -s"
@@ -93,7 +116,7 @@ skip_when_visible = true   # tell the server which thread is on screen
 `src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. See [Write a front end](https://botd.sh/protocols/front-end) for the protocol. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
 
 1. Pick a host from botd's `[hosts]` with `Host::pick`, and connect with `Client::connect`, naming botd as the autostart command for a socket route.
-2. Wait for the first shell snapshot with `client.subscribe_shell()`. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
+2. Wait for the first shell snapshot with `client.subscribe_shell()` or, for operator thread attachment, `client.subscribe_management()`. Keep the same subscription for live updates. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.
 3. Subscribe to the thread on screen with `client.subscribe_thread`, which keeps a `ThreadMirror` of it up to date. Paired contacts use `subscribe_contact` and wait for a live mirror.
 4. Send what the person does as commands (`thread_command`, `project_command`), each under a fresh `command_id()`.
 

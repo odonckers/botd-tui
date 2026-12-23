@@ -4,6 +4,7 @@
 
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+use crate::rex::Split;
 use crate::tools::ToolKind;
 
 /// Where keys go. Each is one layer of keys; the update function stacks
@@ -139,6 +140,8 @@ pub enum Operator {
 pub enum Action {
     /// Opens the selected bot or session in a new Rex tab.
     NewTab,
+    /// Opens the selected thread beside or below the current Rex block.
+    Split(Split),
     /// Opens the `[tools]` command of a kind for the thread on screen.
     Tool(ToolKind),
     OpenPicker,
@@ -459,6 +462,8 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::WriteContact, "write_contact", Any(&[code(KeyCode::Tab)]), Some("write"), "In contacts, open the conversation ready to write. A pending request takes priority."),
     spec(C::Picker, A::Contacts, "contacts", Any(&[ctrl('b')]), Some("contacts"), "Switch between contacts and sessions."),
     spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
+    spec(C::Picker, A::Split(Split::Right), "split_right", Any(&[ctrl('r')]), Some("split right"), "Open the selected thread on the right in Rex. Without Rex, open it here."),
+    spec(C::Picker, A::Split(Split::Below), "split_below", Any(&[ctrl('o')]), Some("split below"), "Open the selected thread below in Rex. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
     spec(C::Help, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down."),
     spec(C::Help, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up."),

@@ -206,6 +206,7 @@ pub struct Model {
     pub answering: Option<DecisionId>,
     /// The last failure, shown until the next key.
     pub notice: Option<String>,
+    pub(crate) notification: Option<String>,
     pub quit: bool,
 }
 
@@ -216,6 +217,14 @@ pub(crate) enum Submission {
 }
 
 impl Model {
+    pub(crate) fn visible_notice(&self, data: &Data) -> Option<&String> {
+        self.notice.as_ref().or_else(|| {
+            self.notification
+                .as_ref()
+                .filter(|_| data.receives_notices())
+        })
+    }
+
     pub(crate) fn output_expanded(&self) -> bool {
         self.expanded_output.is_some() && self.expanded_output == self.thread()
     }
@@ -256,6 +265,7 @@ impl Model {
             seen_request: None,
             submissions: HashMap::new(),
             notice: None,
+            notification: None,
             quit: false,
         }
     }
@@ -311,6 +321,7 @@ pub enum Event {
     },
     /// A command failed; the text says what and why.
     Failed(String),
+    StartFailed(String),
     AnswerFailed {
         thread: ThreadId,
         request: RequestId,
@@ -322,6 +333,10 @@ pub enum Event {
         thread: ThreadId,
         reason: String,
         text: Option<String>,
+    },
+    /// The server may have committed a message. Never put it back into a draft.
+    MessageUnconfirmed {
+        starting: bool,
     },
     /// A message to `thread` was not sent: `text` goes back to its
     /// composer, and `reason` says why.
@@ -351,6 +366,11 @@ pub enum Effect {
     Tool(Launch),
     /// Runs this command in a new Rex tab.
     NewTab(Vec<String>),
+    /// Opens a separate viewer next to the invoking Rex block.
+    Split {
+        direction: crate::rex::Split,
+        argv: Vec<String>,
+    },
 }
 
 /// A thread command, before the runtime mints its ids.
@@ -381,24 +401,37 @@ pub struct Data<'a> {
 
 impl<'a> Data<'a> {
     pub fn shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
-        self.shell.mirror.as_ref().map(|m| &m.shell)
+        self.live_shell()
     }
 
     /// Management and navigation actions must not use a cached snapshot.
     pub(crate) fn live_shell(&self) -> Option<&'a botd_client::protocol::ShellSnapshot> {
         if self.shell.sync == botd_client::SyncState::Live
-            && matches!(self.status, Status::Connected { .. })
+            && matches!(
+                self.status,
+                Status::Connected {
+                    role: botd_client::protocol::Role::Operator
+                        | botd_client::protocol::Role::Observer,
+                    ..
+                }
+            )
         {
-            self.shell()
+            self.shell.mirror.as_ref().map(|m| &m.shell)
         } else {
             None
         }
     }
 
+    pub(crate) fn receives_notices(&self) -> bool {
+        self.live_shell().is_some() && crate::contacts::operator(self.status)
+    }
+
     /// The thread's mirror, if it is the one on screen.
     pub fn mirror(&self, model: &Model) -> Option<&'a ThreadMirror> {
+        self.live_shell()?;
         let id = model.thread()?;
         self.thread
+            .filter(|v| v.sync == botd_client::SyncState::Live)
             .and_then(|v| v.mirror.as_ref())
             .filter(|m| m.stream.id() == id)
     }

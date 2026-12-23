@@ -1802,14 +1802,15 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
     let mut ui = Ui::new(120, 30);
     ui.with_session(&running("say hi"));
     ui.model.host = Host::Rex;
+    ui.keys("<down>");
     assert!(ui.shows("new tab"), "{}", ui.screen());
-    ui.keys("<down><c-t>");
+    ui.keys("<c-t>");
     assert_eq!(
         ui.effects,
         [Effect::NewTab(vec![
             "botui".to_owned(),
             "attach".to_owned(),
-            "--thread".to_owned(),
+            "--session".to_owned(),
             THREAD.to_string(),
         ])]
     );
@@ -1823,6 +1824,95 @@ fn under_rex_the_picker_opens_a_session_in_a_new_tab() {
     ui.keys("<down><c-t>");
     assert_eq!(ui.effects.len(), 1);
     assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+}
+
+#[test]
+fn rex_pane_actions_only_target_existing_threads_and_leave_the_source_alone() {
+    for (key, label, direction) in [
+        ("<c-r>", "split right", botd_tui::Split::Right),
+        ("<c-o>", "split below", botd_tui::Split::Below),
+    ] {
+        let mut ui = Ui::new(120, 30);
+        with_bot_tasks(&mut ui);
+        ui.model.host = Host::Rex;
+        ui.model.host_name = Some("nas".into());
+        ui.keys(key);
+        assert!(ui.effects.is_empty(), "a new session is not a thread");
+        ui.keys("read the login");
+        assert!(ui.shows(label), "{}", ui.screen());
+        ui.keys(key);
+        assert_eq!(
+            ui.effects,
+            [Effect::Split {
+                direction,
+                argv: vec![
+                    "botui".into(),
+                    "--host=nas".into(),
+                    "attach".into(),
+                    "--thread".into(),
+                    ThreadId::from_u128(81).to_string()
+                ]
+            }]
+        );
+        assert_eq!(ui.model.screen, Screen::Empty);
+        assert_eq!(ui.model.overlay, None);
+    }
+}
+
+#[test]
+fn rex_shortcuts_never_launch_a_stale_selection_or_an_unrelated_picker_action() {
+    for key in ["<c-r>", "<c-o>", "<c-t>"] {
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.model.host = Host::Rex;
+        ui.keys("<down>");
+        ui.shell.sync = SyncState::Stale;
+        ui.keys(key);
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+        assert_eq!(ui.model.screen, Screen::Empty);
+        assert!(!ui.shows("split right"));
+
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.model.host = Host::Rex;
+        ui.keys("<down><enter>P");
+        assert!(!ui.shows("split right"));
+        let palette = ui.model.overlay.clone();
+        assert!(palette.is_some());
+        ui.keys(key);
+        assert_eq!(ui.model.overlay, palette);
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+    }
+}
+
+#[test]
+fn ordinary_terminals_open_the_selected_thread_without_launching_rex() {
+    for key in ["<c-r>", "<c-o>"] {
+        let mut ui = Ui::new(100, 28);
+        ui.with_session(&running("say hi"));
+        ui.keys("<down>");
+        assert!(!ui.shows("split right"));
+        ui.keys(key);
+        assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+        assert_eq!(ui.effects, [] as [Effect; 0]);
+    }
+}
+
+#[test]
+fn a_rex_tab_keeps_the_standing_thread_when_a_bot_is_renamed() {
+    let mut ui = Ui::new(120, 30);
+    with_bot_tasks(&mut ui);
+    ui.model.host = Host::Rex;
+    ui.keys("chief<c-t>");
+    assert_eq!(
+        ui.effects,
+        [Effect::NewTab(vec![
+            "botui".into(),
+            "attach".into(),
+            "--thread".into(),
+            THREAD.to_string()
+        ])]
+    );
 }
 
 #[test]
@@ -1840,7 +1930,7 @@ fn the_terminal_hears_the_tab_name_status_and_resume_command() {
         Some(vec![
             "botui".to_owned(),
             "attach".to_owned(),
-            "--thread".to_owned(),
+            "--session".to_owned(),
             THREAD.to_string(),
         ])
     );
@@ -2744,5 +2834,137 @@ fn session_band_spans_the_row_and_message_gaps_break_the_rule() {
     let buf = term.backend().buffer();
     for (x, s) in (121..131).step_by(2).zip("文書の整理".chars()) {
         assert_eq!(buf[(x, row)].symbol(), s.to_string());
+    }
+}
+
+#[test]
+fn unavailable_mirrors_hide_private_content_and_block_approvals_and_messages() {
+    for state in [
+        SyncState::Syncing,
+        SyncState::Stale,
+        SyncState::Failed("private diagnostic".into()),
+    ] {
+        for shell in [false, true] {
+            let mut ui = Ui::new(120, 30);
+            let mut events = running("private prompt");
+            events.push(approval());
+            ui.with_session(&events);
+            ui.keys("<down><enter>");
+            assert!(ui.shows("private prompt"));
+            if shell {
+                ui.shell.sync = state.clone();
+            } else {
+                ui.thread.as_mut().unwrap().sync = state.clone();
+            }
+            ui.send(Event::Changed);
+            assert!(!ui.shows("private prompt") && !ui.shows("private diagnostic"));
+            assert!(!ui.shows("Allow this command?"));
+            if shell {
+                assert_eq!(ui.wanted(), botd_tui::Wanted::default());
+            }
+            ui.keys("1ihold this<enter>");
+            assert_eq!(ui.effects, Vec::<Effect>::new());
+            assert_eq!(ui.model.draft().unwrap().text, "hold this");
+        }
+    }
+}
+
+#[test]
+fn an_observer_cannot_answer_or_interrupt_a_live_request() {
+    let mut ui = Ui::new(120, 30);
+    let mut events = running("review changes");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("1<c-c>");
+    assert!(ui.effects.is_empty(), "{:?}", ui.effects);
+}
+
+#[test]
+fn a_delayed_output_reply_stays_hidden_after_the_shell_is_refused() {
+    let mut ui = omitted(120);
+    ui.keys("o");
+    let key = fetch(&mut ui);
+    ui.shell.sync = SyncState::Failed("private diagnostic".into());
+    ui.send(Event::Output(
+        key,
+        botd_tui::OutputBody::Text("sensitive result".into()),
+    ));
+    assert!(ui.model.overlay.is_none());
+    ui.shell.sync = SyncState::Live;
+    ui.send(Event::Changed);
+    assert!(!ui.shows("sensitive result"));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+}
+
+#[test]
+fn a_draft_waits_for_an_explicit_send_after_a_transient_disconnect() {
+    let mut ui = Ui::new(100, 30);
+    ui.with_session(&running("example"));
+    ui.keys("<down><enter>ihold this");
+    let status = ui.status.clone();
+    ui.status = Status::Disconnected {
+        reason: "offline".into(),
+    };
+    ui.keys("<enter>");
+    assert!(!ui.shows("example"));
+    ui.status = status;
+    ui.send(Event::Changed);
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert_eq!(ui.model.draft().unwrap().text, "hold this");
+    ui.keys("<enter>");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Message("hold this".into())
+        }]
+    );
+}
+
+#[test]
+fn disconnected_and_read_only_clients_drop_queued_notification_content() {
+    for status in [
+        Status::Disconnected {
+            reason: "offline".into(),
+        },
+        Status::Connected {
+            server: "botd".into(),
+            role: Role::Observer,
+            log_id: LogId::from_u128(1),
+        },
+    ] {
+        let mut ui = Ui::new(120, 30);
+        ui.with_session(&running("example"));
+        ui.status = status;
+        let notice = serde_json::from_str(
+            r#"{"event":"decision","at":1780308001123,"title":"private message","bot":"scout"}"#,
+        )
+        .unwrap();
+        ui.send(Event::Notified(notice));
+        assert!(!ui.shows("private message"));
+    }
+}
+
+#[test]
+fn an_unconfirmed_message_never_reenters_the_sendable_draft() {
+    for starting in [false, true] {
+        let mut ui = Ui::new(120, 30);
+        if starting {
+            start_session(&mut ui, "do this once");
+        } else {
+            ui.with_session(&running("example"));
+            ui.keys("<down><enter>ido this once<enter>");
+        }
+        assert_eq!(ui.effects.len(), 1);
+        ui.send(Event::Failed("unrelated tool error".into()));
+        ui.send(Event::MessageUnconfirmed { starting });
+        assert!(ui.shows("Send unconfirmed"));
+        assert!(ui.model.draft().is_none_or(|d| d.text.is_empty()));
+        ui.keys("<enter>");
+        assert_eq!(ui.effects.len(), 1);
     }
 }

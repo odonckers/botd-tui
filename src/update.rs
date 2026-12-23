@@ -89,14 +89,7 @@ pub fn update(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
 // The runtime saves the hit map from the actual terminal frame.
 pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> {
     crate::center::reconcile(model, data);
-    let contacts = model.in_contacts();
-    if contacts
-        && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
-            || matches!(event, Event::Paste(_)))
-    {
-        model.directory.intent = None;
-        model.directory.problem = None;
-    }
+    let contacts = prepare_input(model, data, &event);
     let effects = match event {
         Event::Output(key, result) => {
             if let Some(Overlay::Output { request, body, .. }) = &mut model.overlay
@@ -141,15 +134,17 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             vec![]
         }
         Event::Failed(message) => {
-            if let Screen::Draft { root, starting } = &mut model.screen
-                && let Some(prompt) = starting.take()
-            {
-                let draft = model.drafts.entry(DraftKey::New(root.clone())).or_default();
-                draft.cursor = prompt.len();
-                draft.text = prompt;
-            }
             model.notice = Some(message);
-            Vec::new()
+            vec![]
+        }
+        Event::StartFailed(message) => {
+            restore_start(model);
+            model.notice = Some(message);
+            vec![]
+        }
+        Event::MessageUnconfirmed { starting } => {
+            unconfirmed(model, starting);
+            vec![]
         }
         Event::Unsent {
             thread,
@@ -170,7 +165,9 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             key_event(model, key, data)
         }
         Event::Notified(notification) => {
-            model.notice = Some(crate::notify::line(&notification));
+            if data.receives_notices() {
+                model.notification = Some(crate::notify::line(&notification));
+            }
             Vec::new()
         }
         Event::Tick => {
@@ -185,6 +182,38 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
     settle_directory(model, contacts);
     settle(model, data);
     effects
+}
+
+fn prepare_input(model: &mut Model, data: &Data, event: &Event) -> bool {
+    if !data.receives_notices() || matches!(event, Event::Key(_) | Event::Mouse(_)) {
+        model.notification = None;
+    }
+    let contacts = model.in_contacts();
+    if contacts
+        && (matches!(event,Event::Key(k) if k.kind!=KeyEventKind::Release)
+            || matches!(event, Event::Paste(_)))
+    {
+        model.directory.intent = None;
+        model.directory.problem = None;
+    }
+    contacts
+}
+
+fn restore_start(model: &mut Model) {
+    if let Screen::Draft { root, starting } = &mut model.screen
+        && let Some(prompt) = starting.take()
+    {
+        let draft = model.drafts.entry(DraftKey::New(root.clone())).or_default();
+        draft.cursor = prompt.len();
+        draft.text = prompt;
+    }
+}
+
+fn unconfirmed(model: &mut Model, first: bool) {
+    if first && let Screen::Draft { starting, .. } = &mut model.screen {
+        *starting = None;
+    }
+    model.notice = Some("Send unconfirmed · check history before retrying".into());
 }
 
 fn answer_failed(model: &mut Model, thread: ThreadId, request: RequestId, unknown: bool) {
@@ -541,23 +570,24 @@ fn insert_mode(model: &mut Model) {
     model.focus = Focus::Composer(Mode::Insert);
 }
 
-/// Opens the picker's selected bot or session in a new Rex tab, or here
-/// without Rex.
-fn new_tab(model: &mut Model, data: &Data) -> Vec<Effect> {
-    let Some(Overlay::Picker(picker)) = &model.overlay else {
+fn open_viewer(model: &mut Model, data: &Data, split: Option<crate::Split>) -> Vec<Effect> {
+    let Some(id) = crate::center::selected_thread(model, data) else {
         return Vec::new();
     };
-    let selected = selected_pick(model, data, picker.selected);
-    match (selected, data.shell()) {
-        (Some(Pick::Thread(id)), Some(shell)) if model.host == Host::Rex => {
-            model.overlay = None;
-            vec![Effect::NewTab(crate::rex::attach(model, shell, id))]
-        }
-        _ => {
-            choose(model, Context::Picker, data);
-            Vec::new()
-        }
+    if model.host == Host::Plain {
+        model.overlay = None;
+        open(model, Pick::Thread(id));
+        return Vec::new();
     }
+    model.overlay = None;
+    let Some(shell) = data.shell() else {
+        return Vec::new();
+    };
+    let argv = crate::rex::attach(model, shell, id);
+    vec![match split {
+        Some(direction) => Effect::Split { direction, argv },
+        None => Effect::NewTab(argv),
+    }]
 }
 
 /// Runs a tool for the thread on screen, or first opens the list of files
@@ -621,7 +651,8 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
             task_action(model, action, data);
         }
         Action::Tool(kind) => return open_tool(model, data, kind),
-        Action::NewTab => return new_tab(model, data),
+        Action::NewTab => return open_viewer(model, data, None),
+        Action::Split(direction) => return open_viewer(model, data, Some(direction)),
         Action::ToggleSide => toggle_side(model),
         Action::FocusNext => focus_next(model),
         Action::Interrupt | Action::Answer(_) => return request_action(model, action, data),
@@ -705,6 +736,10 @@ fn request_action(model: &mut Model, action: Action, data: &Data) -> Vec<Effect>
     let Some(thread) = model.thread() else {
         return Vec::new();
     };
+    if !crate::contacts::operator(data.status) {
+        model.notice = Some("read only · operator connection required".into());
+        return vec![];
+    }
     let command = match action {
         Action::Interrupt => data
             .mirror(model)
@@ -851,13 +886,8 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
         model.notice = Some("read only · operator connection required".into());
         return vec![];
     }
-    if model.directory.opened.is_some()
-        && (data.mirror(model).is_none()
-            || data
-                .thread
-                .is_none_or(|v| v.sync != botd_client::SyncState::Live))
-    {
-        model.notice = Some("contact offline · reopen to send".into());
+    if data.live_shell().is_none() || (model.thread().is_some() && data.mirror(model).is_none()) {
+        model.notice = Some("waiting for a live conversation".into());
         return vec![];
     }
     let Some(draft) = model.draft() else {
@@ -902,7 +932,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     if let Some(key) = match &effect {
         Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
         Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
-        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) => None,
+        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) | Effect::Split { .. } => None,
     } {
         model.drafts.remove(&key);
     }

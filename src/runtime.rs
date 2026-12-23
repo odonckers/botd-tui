@@ -1,6 +1,7 @@
 //! The runtime: the terminal, the event loop and the effects.
 
 mod directory;
+mod input;
 mod portraits;
 #[cfg(test)]
 mod resume_tests;
@@ -14,8 +15,10 @@ use std::time::Duration;
 use botd_client::domain::{
     ItemId, ProjectCommand, ProjectId, ThreadCommand, ThreadId, TurnId, UserMessage,
 };
-use botd_client::protocol::{CommandOutcome, ProjectSummary};
-use botd_client::{Client, CommandError, Subscription, ThreadMirror, command_id};
+use botd_client::protocol::{CommandOutcome, ProjectSummary, ShellSnapshot};
+use botd_client::{
+    Client, CommandError, ShellMirror, Status, Subscription, SyncState, ThreadMirror, command_id,
+};
 use ratatui::Terminal;
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::event::{
@@ -81,10 +84,66 @@ pub async fn run_on(
     run_named(client, home, thread, setup, None, Vec::new(), None).await
 }
 
+/// Keep the initial inventory and its updates on the same connection and
+/// subscription. The contact picker always makes its own directory calls.
+pub struct Workspace {
+    client: Client,
+    shell: Subscription<ShellMirror>,
+}
+
+impl From<Client> for Workspace {
+    fn from(client: Client) -> Self {
+        let shell = client.subscribe_shell();
+        Self { client, shell }
+    }
+}
+
+impl Workspace {
+    /// An explicit operator thread lookup may need bot-owned task records.
+    /// Normal sessions, contacts and observers keep the general shell.
+    pub fn for_command(client: Client, command: Option<&crate::cli::Command>) -> Self {
+        if manages_threads(client.role(), command) {
+            let shell = client.subscribe_management();
+            Self { client, shell }
+        } else {
+            client.into()
+        }
+    }
+
+    /// The shell, once its first snapshot arrived.
+    pub async fn initial_inventory(&mut self) -> Result<ShellSnapshot, String> {
+        let shell = &mut self.shell;
+        let view = tokio::time::timeout(
+            Duration::from_secs(20),
+            shell.wait_for(|v| v.sync == SyncState::Live || matches!(v.sync, SyncState::Failed(_))),
+        )
+        .await
+        .map_err(|_| "the server sent no shell snapshot".to_owned())?
+        .map_err(|_| "the connection closed".to_owned())?;
+        match (&view.sync, &view.mirror) {
+            (SyncState::Failed(_), _) => Err("shell unavailable".into()),
+            (_, Some(mirror)) => Ok(mirror.shell.clone()),
+            (_, None) => Err("the server sent no shell snapshot".to_owned()),
+        }
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+}
+
+fn manages_threads(
+    role: botd_client::protocol::Role,
+    command: Option<&crate::cli::Command>,
+) -> bool {
+    role == botd_client::protocol::Role::Operator
+        && matches!(command, Some(crate::cli::Command::Attach(attach)) if attach.thread.is_some())
+}
+
 /// As `run_on`, with display names from the caller's existing host selection.
 /// Only the supplied client is used. Other configured hosts are never probed.
 pub async fn run_named(
-    client: Client,
+    workspace: impl Into<Workspace>,
     home: String,
     thread: Option<ThreadId>,
     setup: Setup,
@@ -92,10 +151,20 @@ pub async fn run_named(
     known_hosts: Vec<String>,
     requested: Option<String>,
 ) -> io::Result<()> {
+    let workspace = workspace.into();
+    let client = &workspace.client;
     let mut status = client.status();
-    status.borrow_and_update();
+    if !matches!(
+        *status.borrow_and_update(),
+        Status::Connected {
+            role: botd_client::protocol::Role::Operator | botd_client::protocol::Role::Observer,
+            ..
+        }
+    ) {
+        return Err(io::Error::other("no active reader connection"));
+    }
     let initial = if let Some(name) = requested {
-        let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(&client, name))
+        let live = tokio::time::timeout(Duration::from_secs(20), directory::initial(client, name))
             .await
             .map_err(|_| io::Error::other("contact lookup timed out"))?
             .map_err(io::Error::other)?;
@@ -114,7 +183,7 @@ pub async fn run_named(
     model.look = setup.look;
     model.tools = setup.tools.clone();
     let terminal_link = Link::detect(setup.rex);
-    if terminal_link.rex {
+    if terminal_link.rex.is_some() {
         model.host = crate::model::Host::Rex;
     }
     if let Some(thread) = thread {
@@ -127,8 +196,11 @@ pub async fn run_named(
         followed = Some((opened.thread, sub));
         model.directory.opened = Some(opened);
     }
+    if status.has_changed().unwrap_or(true) {
+        return Err(io::Error::other("connection changed during startup"));
+    }
     interact(
-        client,
+        workspace,
         setup,
         model,
         terminal_link,
@@ -146,8 +218,14 @@ async fn thread_changed(followed: &mut Option<(ThreadId, Subscription<ThreadMirr
     }
 }
 
+fn spinner() -> tokio::time::Interval {
+    let mut spin = tokio::time::interval(SPIN);
+    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    spin
+}
+
 async fn interact(
-    client: Client,
+    workspace: Workspace,
     setup: Setup,
     mut model: Model,
     mut terminal_link: Link,
@@ -155,17 +233,16 @@ async fn interact(
     mut followed: Option<(ThreadId, Subscription<ThreadMirror>)>,
     mut status: tokio::sync::watch::Receiver<botd_client::Status>,
 ) -> io::Result<()> {
-    let mut connection = status.borrow().clone();
+    let Workspace { client, mut shell } = workspace;
+    let authority = status.borrow().clone();
+    let mut connection = authority.clone();
     let mut picker = directory::Picker::default();
     let mut pictures = portraits::Pictures::detect(setup.look.color, setup.avatars);
     let (events, mut inbox) = mpsc::unbounded_channel();
-    read_input(events.clone());
+    let mut keys = input::Input::start(&status);
     forward_notices(&client, setup.notices.clone(), events.clone());
-    let mut shell = client.subscribe_shell();
 
-    // One clock for the spinner, so other events do not hold it back.
-    let mut spin = tokio::time::interval(SPIN);
-    spin.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut spin = spinner();
     let mut presence = Presence::start(&client, &model, setup.notices.skip_when_visible);
     let mut hangup = signal(tokio::signal::unix::SignalKind::hangup())?;
     let mut terminate = signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -183,7 +260,9 @@ async fn interact(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
+            terminal_link.check(&authority, &status.borrow(), &data, &mut io::stdout())?;
             terminal.draw(&mut model, &data, &mut pictures, presence.focused)?;
+            keys.drawn(&model, &data, &status);
             terminal_link.sync(&model, &data, &mut io::stdout());
             crate::view::animating(&model, &data)
         };
@@ -196,6 +275,7 @@ async fn interact(
                 }
                 Some(Event::Changed)
             }
+            event = keys.next() => event,
             event = inbox.recv() => event,
             changed = shell.changed() => changed.ok().map(|()| Event::Changed),
             changed = thread_changed(&mut followed) => changed.then_some(Event::Changed),
@@ -218,11 +298,7 @@ async fn interact(
             pictures.invalidate();
         }
         connection = latest;
-        if let Event::Notified(notice) = &event {
-            show(&setup.notices, notice);
-        }
-        let input = presence.hears(&event);
-        let (effects, projects) = {
+        let (effects, projects, input) = {
             let shell_view = shell.view();
             let thread_view = followed.as_ref().map(|(_, s)| s.view());
             let data = Data {
@@ -230,23 +306,24 @@ async fn interact(
                 thread: thread_view.as_deref(),
                 status: &connection,
             };
+            terminal_link.check(&authority, &connection, &data, &mut io::stdout())?;
+            let event = keys.validate(event, changed_connection, &model, &data, &setup.notices);
+            let input = presence.hears(&event);
             let effects = crate::update::step(&mut model, event, &data);
             let projects = data.shell().map(|s| s.projects.clone()).unwrap_or_default();
-            (effects, projects)
+            (effects, projects, input)
         };
         if input || presence.viewing != presence.wanted_viewing(&model) {
             presence.tell(&client, &model);
         }
-        apply(
-            effects,
-            &mut terminal,
-            &mut terminal_link,
-            &client,
-            &events,
-            &projects,
-            model.directory.opened.as_ref(),
-        )
-        .await;
+        let dispatch = Dispatch {
+            client: &client,
+            events: &events,
+            projects: &projects,
+            opened: model.directory.opened.as_ref(),
+            connection: &status,
+        };
+        apply(effects, &mut terminal, &mut terminal_link, dispatch).await;
         if model.quit {
             // The person quit: nothing to bring back after a restart.
             terminal_link.resume(None, &mut io::stdout());
@@ -256,22 +333,28 @@ async fn interact(
     Ok(())
 }
 
+struct Dispatch<'a> {
+    client: &'a Client,
+    events: &'a mpsc::UnboundedSender<Event>,
+    projects: &'a [ProjectSummary],
+    opened: Option<&'a crate::contacts::Opened>,
+    connection: &'a tokio::sync::watch::Receiver<Status>,
+}
+
 /// Carries out what the update asked for.
 async fn apply(
     effects: Vec<Effect>,
     terminal: &mut Screen,
     terminal_link: &mut Link,
-    client: &Client,
-    events: &mpsc::UnboundedSender<Event>,
-    projects: &[ProjectSummary],
-    opened: Option<&crate::contacts::Opened>,
+    dispatch: Dispatch<'_>,
 ) {
+    let events = dispatch.events;
     for effect in effects {
-        match effect {
-            Effect::Tool(launch) if terminal_link.rex => {
-                split(launch, events);
+        match (effect, &terminal_link.rex) {
+            (Effect::Tool(launch), Some(block)) => {
+                run_rex(block.tool(launch), events.clone());
             }
-            Effect::Tool(launch) => {
+            (Effect::Tool(launch), None) => {
                 if let Err(reason) = hand_over(terminal, launch).await {
                     let _ = events.send(Event::Failed(reason));
                 }
@@ -279,8 +362,13 @@ async fn apply(
                 // may have replaced the resume record: say both again.
                 terminal_link.forget();
             }
-            Effect::NewTab(argv) => new_tab(argv, events),
-            effect => perform(client, effect, events, projects, opened),
+            (Effect::NewTab(argv), Some(block)) => {
+                run_rex(block.viewer(None, argv), events.clone());
+            }
+            (Effect::Split { direction, argv }, Some(block)) => {
+                run_rex(block.viewer(Some(direction), argv), events.clone());
+            }
+            (effect, _) => perform(effect, &dispatch),
         }
     }
 }
@@ -289,18 +377,23 @@ async fn apply(
 /// screen. Rex features need Rex; the resume record needs only a terminal
 /// that gave this process an `OSC7577_TOKEN`.
 struct Link {
-    rex: bool,
+    rex: Option<crate::rex::Block>,
     token: Option<String>,
     sent: crate::rex::Wanted,
 }
 
 impl Link {
     fn detect(allowed: bool) -> Self {
-        let rex = allowed && std::env::var_os("REX_BLOCK").is_some_and(|v| !v.is_empty());
+        let rex = allowed
+            .then(|| std::env::var("REX_BLOCK").ok())
+            .flatten()
+            .and_then(|id| {
+                crate::rex::Block::parse(id, std::env::var("BOTUI_REX_PANE").as_deref() == Ok("1"))
+            });
         Self::new(rex, allowed.then(|| std::env::var(TOKEN).ok()).flatten())
     }
 
-    fn new(rex: bool, token: Option<String>) -> Self {
+    fn new(rex: Option<crate::rex::Block>, token: Option<String>) -> Self {
         let token = token.filter(|t| {
             (22..=64).contains(&t.len())
                 && t.bytes()
@@ -311,6 +404,33 @@ impl Link {
             token,
             sent: crate::rex::Wanted::default(),
         }
+    }
+
+    // Stop before drawing or handling queued replies under a different authority.
+    fn check(
+        &mut self,
+        authority: &Status,
+        current: &Status,
+        data: &Data,
+        out: &mut impl io::Write,
+    ) -> io::Result<()> {
+        let changed = matches!(current, Status::Connected { .. }) && current != authority;
+        let refused = matches!(data.shell.sync, SyncState::Failed(_))
+            || data
+                .thread
+                .is_some_and(|v| matches!(v.sync, SyncState::Failed(_)));
+        if changed || refused {
+            self.resume(None, out);
+            if let Some(block) = &self.rex
+                && self.sent.tab.is_some()
+            {
+                run_rex(block.rename("botui"), None);
+            }
+            return Err(io::Error::other(
+                "connection identity changed or access refused, reopen botui",
+            ));
+        }
+        Ok(())
     }
 
     /// Tells the terminal what changed since the last call.
@@ -324,13 +444,12 @@ impl Link {
         {
             self.resume(wanted.resume, out);
         }
-        if self.rex
+        if let Some(block) = &self.rex
             && wanted.tab != self.sent.tab
-            && let Some(tab) = &wanted.tab
         {
-            rex(&["window", "rename", tab]);
+            run_rex(block.rename(wanted.tab.as_deref().unwrap_or("botui")), None);
         }
-        if self.rex && wanted.status != self.sent.status {
+        if self.rex.is_some() && wanted.status != self.sent.status {
             let mut out = String::from("\x1b]7501;state=clear\x1b\\");
             for body in &wanted.status {
                 let _ = write!(out, "\x1b]7501;{body}\x1b\\");
@@ -367,30 +486,6 @@ impl Link {
         self.sent.resume = None;
         self.sent.status = Vec::new();
     }
-}
-
-/// Opens a tool in a Rex split on the right of this block.
-fn split(launch: Launch, events: &mpsc::UnboundedSender<Event>) {
-    let Launch { command, folder } = launch;
-    run_rex(
-        vec![
-            "split".into(),
-            "--cwd".into(),
-            folder,
-            "--".into(),
-            "sh".into(),
-            "-c".into(),
-            command,
-        ],
-        events.clone(),
-    );
-}
-
-/// Opens `argv` in a new Rex tab.
-fn new_tab(argv: Vec<String>, events: &mpsc::UnboundedSender<Event>) {
-    let mut words: Vec<String> = vec!["run".into(), "--".into()];
-    words.extend(argv);
-    run_rex(words, events.clone());
 }
 
 /// Whether the person is using the TUI, as the server last heard it.
@@ -508,11 +603,6 @@ fn write_out(text: &str) {
     let _ = out.flush();
 }
 
-/// Runs `rex` with `args` in the background, ignoring its output.
-fn rex(args: &[&str]) {
-    run_rex(args.iter().map(|&a| a.to_owned()).collect(), None);
-}
-
 /// Runs `rex` with `args` in the background, reporting a failure as a
 /// notice when `events` is given.
 fn run_rex(args: Vec<String>, events: impl Into<Option<mpsc::UnboundedSender<Event>>>) {
@@ -554,7 +644,10 @@ const INPUT_POLL: Duration = Duration::from_millis(50);
 
 /// Reads terminal input on its own thread, which blocks, and forwards it.
 /// It stops reading while a tool has the terminal.
-fn read_input(events: mpsc::UnboundedSender<Event>) {
+fn read_input(
+    events: mpsc::UnboundedSender<(input::Frame, Event)>,
+    displayed: tokio::sync::watch::Receiver<input::Frame>,
+) {
     std::thread::spawn(move || {
         loop {
             if PAUSED.load(Ordering::SeqCst) {
@@ -568,6 +661,7 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
                 Ok(false) => continue,
                 Err(_) => return,
             }
+            let frame = displayed.borrow().clone();
             let event = match event::read() {
                 Ok(event::Event::Key(key)) => Event::Key(key),
                 Ok(event::Event::Mouse(mouse)) => Event::Mouse(mouse),
@@ -577,7 +671,7 @@ fn read_input(events: mpsc::UnboundedSender<Event>) {
                 Ok(event::Event::FocusLost) => Event::Focus(false),
                 Err(_) => return,
             };
-            if events.send(event).is_err() {
+            if events.send((frame, event)).is_err() {
                 return;
             }
         }
@@ -726,19 +820,42 @@ fn new_id() -> uuid::Uuid {
     uuid::Uuid::now_v7()
 }
 
+fn wire_command(command: Command) -> (&'static str, ThreadCommand) {
+    match command {
+        Command::Message(text) => (
+            "sending the message",
+            ThreadCommand::SendMessage {
+                turn: TurnId::from_uuid(new_id()),
+                item: ItemId::from_uuid(new_id()),
+                message: UserMessage {
+                    text,
+                    attachments: Vec::new(),
+                },
+            },
+        ),
+        Command::Answer { request, answer } => (
+            "answering",
+            ThreadCommand::AnswerRequest { request, answer },
+        ),
+        Command::Decide { decision, answer } => (
+            "answering",
+            ThreadCommand::AnswerDecision { decision, answer },
+        ),
+        Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
+    }
+}
+
 /// Performs one effect in the background, reporting back as an event.
-fn perform(
-    client: &Client,
-    effect: Effect,
-    events: &mpsc::UnboundedSender<Event>,
-    projects: &[ProjectSummary],
-    opened: Option<&crate::contacts::Opened>,
-) {
-    let client = client.clone();
-    let events = events.clone();
+fn perform(effect: Effect, dispatch: &Dispatch) {
+    let client = dispatch.client.clone();
+    let events = dispatch.events.clone();
+    let mut connection = dispatch.connection.clone();
     match effect {
         Effect::FetchOutput(request) => {
             tokio::spawn(async move {
+                if connection.has_changed().unwrap_or(true) {
+                    return;
+                }
                 let read = client.item_output(request.thread, request.item);
                 let body = match tokio::time::timeout(Duration::from_secs(30), read).await {
                     Ok(reply) => crate::OutputBody::received(reply),
@@ -748,7 +865,7 @@ fn perform(
             });
         }
         Effect::Send { thread, command } => {
-            let opened = opened.cloned();
+            let opened = dispatch.opened.cloned();
             tokio::spawn(async move {
                 let request = match &command {
                     Command::Answer { request, .. } => Some(*request),
@@ -769,32 +886,21 @@ fn perform(
                     });
                     return;
                 }
-                let (what, command) = match command {
-                    Command::Message(text) => (
-                        "sending the message",
-                        ThreadCommand::SendMessage {
-                            turn: TurnId::from_uuid(new_id()),
-                            item: ItemId::from_uuid(new_id()),
-                            message: UserMessage {
-                                text,
-                                attachments: Vec::new(),
-                            },
-                        },
-                    ),
-                    Command::Answer { request, answer } => (
-                        "answering",
-                        ThreadCommand::AnswerRequest { request, answer },
-                    ),
-                    Command::Decide { decision, answer } => (
-                        "answering",
-                        ThreadCommand::AnswerDecision { decision, answer },
-                    ),
-                    Command::Interrupt(turn) => ("interrupting", ThreadCommand::Interrupt { turn }),
-                };
+                if connection.has_changed().unwrap_or(true) {
+                    let _ = events.send(Event::ContactLost {
+                        request,
+                        thread,
+                        reason: "connection changed before sending".into(),
+                        text: unsent,
+                    });
+                    return;
+                }
+                let (what, command) = wire_command(command);
                 let outcome = client.thread_command(thread, command_id(), command).await;
                 let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
                 if let Err(reason) = accepted(what, outcome) {
                     let event = match unsent {
+                        Some(_) if unknown => Event::MessageUnconfirmed { starting: false },
                         Some(text) => Event::Unsent {
                             thread,
                             text,
@@ -817,17 +923,23 @@ fn perform(
             title,
             prompt,
         } => {
-            let projects = projects.to_vec();
+            let projects = dispatch.projects.to_vec();
             tokio::spawn(async move {
-                let event = match start(&client, &root, title, prompt, &projects).await {
-                    Ok(thread) => Event::Started { root, thread },
-                    Err(e) => Event::Failed(e),
+                let started = tokio::select! {
+                    biased;
+                    _ = connection.changed() => Ok(None),
+                    result = start(&client, &root, title, prompt, &projects) => result,
+                };
+                let event = match started {
+                    Ok(Some(thread)) => Event::Started { root, thread },
+                    Ok(None) => Event::MessageUnconfirmed { starting: true },
+                    Err(e) => Event::StartFailed(e),
                 };
                 let _ = events.send(event);
             });
         }
         // The event loop hands the terminal over itself.
-        Effect::Tool(_) | Effect::NewTab(_) => {}
+        Effect::Tool(_) | Effect::NewTab(_) | Effect::Split { .. } => {}
     }
 }
 
@@ -849,7 +961,7 @@ async fn start(
     title: String,
     prompt: String,
     projects: &[ProjectSummary],
-) -> Result<ThreadId, String> {
+) -> Result<Option<ThreadId>, String> {
     // Asked each time: the defaults are live configuration.
     let root = resolve(root)?;
     let root_text = root.to_string_lossy().into_owned();
@@ -906,11 +1018,12 @@ async fn start(
             attachments: Vec::new(),
         },
     };
-    accepted(
-        "sending the first message",
-        client.thread_command(thread, command_id(), send).await,
-    )?;
-    Ok(thread)
+    let outcome = client.thread_command(thread, command_id(), send).await;
+    if matches!(outcome, Err(CommandError::OutcomeUnknown)) {
+        return Ok(None);
+    }
+    accepted("sending the first message", outcome)?;
+    Ok(Some(thread))
 }
 
 /// The folder a typed path names, with `~` for the home folder.

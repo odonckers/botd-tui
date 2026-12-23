@@ -14,7 +14,7 @@ const TOKEN: &str = "dummy-token-replace-me";
 const ID: ThreadId = ThreadId::from_u128(7);
 
 fn link() -> Link {
-    Link::new(false, Some(TOKEN.into()))
+    Link::new(None, Some(TOKEN.into()))
 }
 
 fn standing() -> (Model, View<ShellMirror>, Status) {
@@ -86,7 +86,10 @@ fn standing_directory_standing_clears_once_then_republishes() {
     let mut link = link();
     let mut out = Vec::new();
     link.sync(&model, &data, &mut out);
-    expect(&mut out, Some(&["botui", "attach", "chief"]));
+    expect(
+        &mut out,
+        Some(&["botui", "attach", "--thread", &ID.to_string()]),
+    );
     directory(&mut model, &status);
     link.sync(&model, &data, &mut out);
     expect(&mut out, None);
@@ -96,7 +99,10 @@ fn standing_directory_standing_clears_once_then_republishes() {
     model.directory.opened = None;
     model.screen = Screen::Thread(ID);
     link.sync(&model, &data, &mut out);
-    expect(&mut out, Some(&["botui", "attach", "chief"]));
+    expect(
+        &mut out,
+        Some(&["botui", "attach", "--thread", &ID.to_string()]),
+    );
     model.host_name = Some("lab".into());
     link.sync(&model, &data, &mut out);
     expect(
@@ -121,7 +127,10 @@ fn unavailable_mirror_keeps_ownership_until_deliberate_transition() {
         },
         &mut out,
     );
-    expect(&mut out, Some(&["botui", "attach", "chief"]));
+    expect(
+        &mut out,
+        Some(&["botui", "attach", "--thread", &ID.to_string()]),
+    );
     shell.mirror = None;
     let data = Data {
         shell: &shell,
@@ -145,7 +154,7 @@ fn no_unowned_clear_on_start_quit_or_after_hand_off() {
     };
     let mut out = Vec::new();
     for token in [None, Some("short".to_owned()), Some("!".repeat(22))] {
-        let mut link = Link::new(false, token);
+        let mut link = Link::new(None, token);
         link.sync(&model, &data, &mut out);
         link.resume(None, &mut out);
     }
@@ -178,7 +187,7 @@ fn failed_output_does_not_claim_or_forget_a_record() {
 }
 
 #[test]
-fn rename_replaces_without_a_clear_and_draft_retires_the_record() {
+fn rename_keeps_the_same_thread_and_draft_retires_the_record() {
     let (mut model, mut shell, status) = standing();
     let mut link = link();
     let mut out = Vec::new();
@@ -191,7 +200,14 @@ fn rename_replaces_without_a_clear_and_draft_retires_the_record() {
         };
         link.sync(&model, &data, &mut out);
         link.sync(&model, &data, &mut out);
-        expect(&mut out, Some(&["botui", "attach", name]));
+        if name == "chief" {
+            expect(
+                &mut out,
+                Some(&["botui", "attach", "--thread", &ID.to_string()]),
+            );
+        } else {
+            assert!(out.is_empty(), "renaming must not retarget a resume record");
+        }
     }
     model.screen = Screen::Draft {
         root: String::new(),
@@ -207,4 +223,90 @@ fn rename_replaces_without_a_clear_and_draft_retires_the_record() {
         &mut out,
     );
     expect(&mut out, None);
+}
+
+#[test]
+fn a_changed_authority_or_refusal_retires_resume_before_any_more_input() {
+    let (model, mut shell, original) = standing();
+    for replacement in [
+        Status::Connected {
+            server: "another".into(),
+            log_id: LogId::from_u128(1),
+            role: Role::Operator,
+        },
+        Status::Connected {
+            server: "home".into(),
+            log_id: LogId::from_u128(2),
+            role: Role::Operator,
+        },
+        Status::Connected {
+            server: "home".into(),
+            log_id: LogId::from_u128(1),
+            role: Role::Observer,
+        },
+        original.clone(),
+    ] {
+        let mut link = link();
+        let mut out = Vec::new();
+        let live = Data {
+            shell: &shell,
+            thread: None,
+            status: &original,
+        };
+        link.sync(&model, &live, &mut out);
+        out.clear();
+        for current in [
+            Status::Disconnected {
+                reason: "offline".into(),
+            },
+            Status::Connecting,
+            original.clone(),
+        ] {
+            link.check(&original, &current, &live, &mut out).unwrap();
+            assert_eq!(out, Vec::<u8>::new());
+        }
+        if replacement == original {
+            shell.sync = SyncState::Failed("private diagnostic".into());
+        }
+        let stale = Data {
+            shell: &shell,
+            thread: None,
+            status: &replacement,
+        };
+        assert!(
+            link.check(&original, &replacement, &stale, &mut out)
+                .is_err()
+        );
+        expect(&mut out, None);
+    }
+}
+
+#[test]
+fn only_an_operator_requesting_a_thread_uses_management_inventory() {
+    use crate::cli::Cli;
+    use clap::Parser as _;
+
+    let id = ID.to_string();
+    for args in [
+        vec!["botui", "--host", "nas"],
+        vec!["botui", "--host", "nas", "attach", "chief"],
+        vec!["botui", "--host", "nas", "attach", "chief@nas"],
+        vec!["botui", "--host", "nas", "attach", "--session", &id],
+    ] {
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(!super::manages_threads(
+            Role::Operator,
+            cli.command.as_ref()
+        ));
+    }
+
+    let (mut model, view, _) = standing();
+    model.host_name = Some("nas".into());
+    let shell = view.mirror.unwrap().shell;
+    let cli = Cli::try_parse_from(crate::rex::attach(&model, &shell, ID)).unwrap();
+    assert_eq!(cli.host.as_deref(), Some("nas"));
+    assert!(super::manages_threads(Role::Operator, cli.command.as_ref()));
+    for role in [Role::Observer, Role::Agent, Role::Unknown] {
+        assert!(!super::manages_threads(role, cli.command.as_ref()));
+    }
 }

@@ -288,6 +288,8 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
         }
     }
     let live = contexts(model, data);
+    let rex_thread =
+        model.host == Host::Rex && crate::center::selected_thread(model, data).is_some();
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
@@ -320,7 +322,7 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Compose && model.draft_key().is_none())
                 || (matches!(spec.action, Action::Compose | Action::Send) && read_only(data))
                 || (spec.action == Action::WriteContact && !crate::contacts::can_write(model, data))
-                || (spec.action == Action::NewTab && model.host != Host::Rex)
+                || (matches!(spec.action, Action::NewTab | Action::Split(_)) && !rex_thread)
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
                 continue;
@@ -593,7 +595,7 @@ pub fn transcript_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'sta
                 return conversation_rows(model, data, mirror, width).lines;
             }
             let text = match data.thread.map(|v| &v.sync) {
-                Some(SyncState::Failed(e)) => format!("The server refused: {e}"),
+                Some(SyncState::Failed(_)) => "Thread unavailable".to_owned(),
                 _ => "Loading…".to_owned(),
             };
             vec![Line::styled(text, dim())]
@@ -619,7 +621,7 @@ pub fn render(frame: &mut Frame, model: &Model, data: &Data) {
 }
 
 /// Produce the ordinary frame and at most one placement for the runtime.
-/// Only a live mirror can claim a slot. Stale views keep their text.
+/// Only a live mirror can claim a slot.
 pub(crate) fn paint(
     frame: &mut Frame,
     model: &Model,
@@ -828,7 +830,8 @@ fn conversation(
     graphics: bool,
 ) -> Option<Slot> {
     let area = layout.transcript_box;
-    let avatar = if area.width >= 26 && area.height > 0 && model.notice.is_none() && !model.panes {
+    let notice = model.visible_notice(data);
+    let avatar = if area.width >= 26 && area.height > 0 && notice.is_none() && !model.panes {
         model.thread().and_then(|thread| {
             let bot = crate::contacts::visible(model, data)
                 .iter()
@@ -850,7 +853,7 @@ fn conversation(
         .width
         .saturating_sub(if avatar.is_some() { 6 } else { 4 });
     let (title, project, state, state_style) = heading(model, data);
-    let mut left = if let Some(notice) = &model.notice {
+    let mut left = if let Some(notice) = notice {
         vec![Span::styled(
             format!(" {} ", clip(notice, room)),
             theme::error().add_modifier(ratatui::style::Modifier::BOLD),
@@ -898,7 +901,7 @@ fn conversation(
     let mut block = conversation_panel(model.look)
         .border_style(edge(model, has_focus))
         .title_top(Line::from(left));
-    if model.notice.is_none()
+    if notice.is_none()
         && !state.is_empty()
         && used + text_width(&state) + 6 <= layout.transcript_box.width
     {
