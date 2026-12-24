@@ -4,7 +4,7 @@ Attach to one exact thread on a disposable daemon, or run the offline keyboard f
 
 ## Exact-thread integration
 
-Use a running test daemon and put its matching `botd` binary on PATH. Pulse starts only `botd bridge`, inheriting the current environment. A host alias becomes a separate `--host` argument. Select a full thread UUID from the daemon. A standalone session has its own thread, independent of a bot's standing conversation.
+Use a running test daemon and put its matching `botd` binary on PATH. Local sessions use `botd bridge`. Named hosts require `PULSE_ROUTE` set to the absolute path of the separate botlib-route executable. Pulse passes the alias as a separate `--host` argument. There is no fallback to local. Select a full thread UUID from the daemon. A standalone session has its own thread, independent of a bot's standing conversation.
 
 ```sh
 cd blood
@@ -12,9 +12,9 @@ cd blood
 ./pulse --host nas attach --thread "$THREAD_ID"
 ```
 
-Enter submits a draft. Tab opens the first request. Use 1 or 2 for the displayed option, verify the label and press Enter. Esc backs out. Ctrl-K targets a running or starting turn first, then a queued turn. Ctrl-Q exits. Use BotUI for more than two options, full request details or older transcript entries. Only use synthetic requests for this trial.
+Enter submits a draft. Tab opens the first request. Only short requests with one or two distinct, fully visible labels are actionable. Use 1 or 2 for the displayed option, verify the label and press Enter. Esc backs out. Ctrl-K targets a running or starting turn first, then a queued turn. Ctrl-Q exits. Use BotUI for more than two options, full request details or older transcript entries. Only use synthetic requests for this trial.
 
-The shared client in `botlib` at `5e7ce47fd5d4aed1604d1be20c61148d8daa2156` owns framing, snapshots, gaps, command outcomes and option IDs. Pulse holds an in-memory draft and selection, checks the displayed epoch, generates UUIDv7 identifiers and writes client output to bridge stdin. It keeps stderr out of the binary stream. A failed connection exits. Check authoritative history before retrying an uncertain command. Reopen with the same arguments for a new snapshot.
+The shared client in `botlib` at `bc3f6a3a7742bed471f06b318f8313fe0a297f78` owns framing, snapshots, gaps, command outcomes and option IDs. Pulse holds an in-memory draft and selection, checks the displayed epoch, generates UUIDv7 identifiers and writes client output to bridge stdin. It keeps stderr out of the binary stream. A failed connection exits. Check authoritative history before retrying an uncertain command. Reopen with the same arguments for a new snapshot.
 
 ## Build and check
 

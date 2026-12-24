@@ -43,7 +43,7 @@ fn input(mut s: Workspace, ev: terminal.Event, rx: [u8]) -> tui.Action {
 }
 
 fn launch() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
-  let config = tui.RunConfig { title: "Pulse", mouse: false }
+  let config = tui.RunConfig { title: "Pulse", mouse: false, kitty: false }
   let caps = terminal.caps_from_env()
   let rt = tui.Runtime.new<Intent>(80, 24, ui.tokens.Theme.Dark, caps, config)
   let wake = terminal.WakeChannel.open()

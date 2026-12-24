@@ -43,3 +43,43 @@ test "review never offers a clipped choice" {
   assert !reviewable(p, 34)
   assert reviewable(p, 90)
 }
+
+test "a pending request takes priority over a message receipt" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.host.role = "operator"
+  s.client.result = "accepted"
+  s.client.streaming.push(botlib.client.Item { id: "opaque", turn: "t", kind: "assistant_text", text: "Marker", status: "" })
+  s.client.pending.push(botlib.client.Pending { id: "r", turn: "t", agent: false, summary: "Read notes" })
+  let app = tui.TestApp.new<Intent>(60, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Pending")
+  assert !app.contains("accepted")
+  assert app.contains("Assistant  Marker")
+  assert !app.contains("assistant_text")
+}
+
+test "only a cancelled turn separates a trailing cancellation marker" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.turns.push(botlib.client.Turn { id: "t", phase: "cancelled" })
+  s.client.items.push(botlib.client.Item { id: "x", turn: "t", kind: "assistant_message", text: "doneCancelled", status: "" })
+  let app = tui.TestApp.new<Intent>(80, 15)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  done  ·  Cancelled")
+  assert s.client.items[0].text == "doneCancelled"
+  s.client.turns[0].phase = "settled"
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  doneCancelled")
+}
+
+test "a message receipt expires after the next transition" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.host.role = "operator"
+  s.client.result = "accepted"
+  s.receipt = "Message sent"
+  assert status(s) == "Message sent"
+  s.client.epoch += 1
+  assert status(s).is_empty()
+}

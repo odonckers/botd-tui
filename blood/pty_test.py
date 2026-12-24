@@ -34,6 +34,7 @@ def exercise(env, choice, expected, quit_key):
     try:
         frame = read(master, b"Request")
         assert b"FIXTURE" in frame and b"Task" in frame, frame
+        assert b"\x1b[?u" not in frame and b"\x1b[>31u" not in frame
         if "NO_COLOR" in env:
             assert b"38;2;" not in frame and b"48;2;" not in frame
         else:
@@ -51,10 +52,13 @@ def exercise(env, choice, expected, quit_key):
         read(master, expected)
         os.write(master, b"\x0b")
         read(master, b"cancel")
+        # A Kitty terminal only reports release events if the application requests them.
         os.write(master, quit_key)
         assert proc.wait(timeout=4) == 0
         read(master, b"\x1b[?1049l")
         assert termios.tcgetattr(slave) == before
+        os.write(master, b"shell-ready\n")
+        assert os.read(slave, 64) == b"shell-ready\n"
     finally:
         if proc.poll() is None:
             proc.kill()

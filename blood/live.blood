@@ -10,6 +10,8 @@ struct Live {
   width: u16 = 0,
   height: u16 = 0,
   notice: str = "",
+  receipt: str = "",
+  receipt_epoch: u64 = 0,
 }
 
 fn live(id: str) -> Live {
@@ -38,9 +40,47 @@ fn clean(text: str) -> str {
   std.bytes.Bytes.into_str_lossy(move b)
 }
 
-fn line(item: botlib.client.Item, mut v: tui.View<Intent>) {
-  let label = if item.kind == "user_message" { "You" } else { clean(item.kind) }
-  v.text("${label}  ${clean(item.text)}", .{ width: .Fill, cut: .Left })
+fn interrupted(c: botlib.client.Client, item: botlib.client.Item) -> bool {
+  if item.status == "interrupted" || item.status == "cancelled" { return true }
+  for t in c.turns {
+    if t.id == item.turn { return t.interrupted || t.phase == "cancelled" }
+  }
+  false
+}
+
+fn line(c: botlib.client.Client, item: botlib.client.Item, mut v: tui.View<Intent>) {
+  let label = match item.kind {
+    "user_message" => "You",
+    "assistant_message" | "assistant_text" => "Assistant",
+    "command" => "Command",
+    "tool" => "Tool",
+    "reasoning" => "Reasoning",
+    _ => "Update",
+  }
+  let text = clean(item.text)
+  if label == "Assistant" && text.ends_with("Cancelled") && text.len() > 9 && interrupted(c, item) {
+    let body = std.text.from_utf8_lossy(text[0..text.len() - 9])
+    v.text("Assistant  ${body}  ·  Cancelled", .{ width: .Fill, cut: .Left })
+  } else if text.is_empty() {
+    v.text("${label}  ${clean(item.status)}")
+  } else {
+    v.text("${label}  ${text}", .{ width: .Fill, cut: .Left })
+  }
+}
+
+fn status(s: Live) -> str {
+  if !s.client.error.is_empty() { return "Error: ${clean(s.client.error)}" }
+  if !s.client.inflight.is_empty() { return "Awaiting botd" }
+  if !s.client.pending.is_empty() {
+    if !reviewable(s.client.pending[0], s.width) { return "Pending   Review in botui" }
+    if s.review { return "Pending   Choose an option" }
+    return "Pending   Tab to review"
+  }
+  if !s.notice.is_empty() { return s.notice.clone() }
+  if s.client.host.role != "operator" { return "Read only" }
+  if s.client.result == "rejected" { return "Error: request rejected" }
+  if s.client.result == "accepted" && s.receipt_epoch == s.client.epoch { return s.receipt.clone() }
+  ""
 }
 
 fn activity(c: botlib.client.Client, mut v: tui.View<Intent>) {
@@ -94,8 +134,8 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
         let limit = height.to_u64() - 9
         let start = if count > limit { count - limit } else { 0u64 }
         for i in start..count {
-          if i < s.client.items.len() { line(s.client.items[i], mut v) }
-          else { line(s.client.streaming[i - s.client.items.len()], mut v) }
+          if i < s.client.items.len() { line(s.client, s.client.items[i], mut v) }
+          else { line(s.client, s.client.streaming[i - s.client.items.len()], mut v) }
         }
       }
       if wide {
@@ -106,10 +146,7 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     if !s.client.pending.is_empty() {
       v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
     }
-    if !s.client.error.is_empty() { v.text("Error: ${clean(s.client.error)}", .{ foreground: ink }) }
-    else if !s.client.inflight.is_empty() { v.text("Awaiting botd") }
-    else if !s.notice.is_empty() { v.text(s.notice) }
-    else { v.text(clean(s.client.result)) }
+    v.text(status(s), .{ foreground: ink })
     if s.review && !s.client.pending.is_empty() {
       let opts = s.client.pending[0].options
       if s.choice == 0 {

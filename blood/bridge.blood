@@ -25,6 +25,7 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
       if mods == terminal.MOD_CTRL && code == 'k' {
         let turn = turn_id(s.client)
         if turn.is_empty() { s.notice = "No active turn"; return empty }
+        s.receipt = "Cancellation requested"
         return s.client.cancel(s.epoch, uuid()?, turn)
       }
       if code == terminal.KEY_TAB && !s.client.pending.is_empty() {
@@ -44,11 +45,13 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
           let option = s.client.pending[0].options[s.choice - 1].id.clone()
           s.choice = 0
           s.review = false
+          s.receipt = "Decision recorded"
           return s.client.answer(s.epoch, uuid()?, id, option)
         }
       } else if s.editor.handle_key(tui.KeyEvent { code, mods, kind }) == tui.InputAction.Submit {
         let message = s.editor.text()
         if !message.trim().is_empty() {
+          s.receipt = "Message sent"
           let data = s.client.send(s.epoch, uuid()?, uuid()?, uuid()?, message)
           if !data.is_empty() { s.editor.clear() }
           return data
@@ -69,7 +72,7 @@ fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
   std.sys.Env, std.sys.Random, std.sys.Clock, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
 } {
   if !write(mut child, s.client.start()) { return false }
-  let cfg = tui.RunConfig { title: "Pulse", mouse: false }
+  let cfg = tui.RunConfig { title: "Pulse", mouse: false, kitty: false }
   let h = tui.open_host(cfg)
   defer terminal.Host.close(move h)
   if !h.is_tty() { return false }
@@ -91,7 +94,9 @@ fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
     if n == 0 { return false }
     if !buf.is_empty() {
       received = now
+      let waiting = !s.client.inflight.is_empty()
       let reply = s.client.feed(buf.view_of())
+      if waiting && s.client.inflight.is_empty() { s.receipt_epoch = s.client.epoch }
       if s.client.closed || !write(mut child, reply) { return false }
       rt.mark_dirty()
     }
@@ -130,16 +135,22 @@ fn attach(cmd: Command) -> u8 needs {
   terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
 } {
   let bridge = std.sys.command("botd")
-  bridge.args.push("bridge")
-  if !cmd.host.is_empty() {
-    bridge.args.push("--host")
-    bridge.args.push(cmd.host.clone())
+  if cmd.host.is_empty() {
+    bridge.args.push("bridge")
+  } else {
+    let path = std.os.env("PULSE_ROUTE") ?? ""
+    if !path.starts_with("/") {
+      std.sys.Stdio.eprintln("Error: set PULSE_ROUTE to the absolute path of botlib-route for named hosts.")
+      return 1
+    }
+    bridge.program = path
+    bridge.args = ["--host", cmd.host.clone()]
   }
   let opts = std.sys.SpawnOptions.piped()
   opts.stderr = .Null
   let child = try { std.sys.spawn_io(bridge, opts)? } catch {
     std.sys.IoError { .. } => {
-      std.sys.Stdio.eprintln("Error: cannot start botd bridge. Check PATH.")
+      std.sys.Stdio.eprintln("Error: cannot start bridge. Check PATH or PULSE_ROUTE.")
       return 1
     },
   }
