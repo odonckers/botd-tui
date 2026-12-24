@@ -238,3 +238,46 @@ test "named tools and commands retain status in the transcript and activity pane
   assert app.contains("Command  Failed  check")
   assert app.contains("Tool  Denied  read")
 }
+
+fn press(mut s: Live, code: u32) needs { std.sys.Random, std.sys.Clock } {
+  let key = terminal.Event.Key { code, key: code, kind: terminal.KEY_PRESS, mods: 0, us_key: .None }
+  let data = try { handle(mut s, key, [])? } catch { std.os.Errno { .. } => { assert false; return } }
+  assert data.is_empty()
+}
+
+test "page up reads older messages without sending the draft" {
+  provide { std.sys.Host } {
+    let s = live("01941234-0abc-7000-8000-111111111111")
+    s.client.live = true
+    s.client.exists = true
+    s.client.host.role = "operator"
+    s.editor.paste("draft")
+    for i in 0..6 {
+      s.client.items.push(botlib.client.Item { id: "id${i}", turn: "t", kind: "user_message", text: "Message${i}", status: "" })
+    }
+    let app = tui.TestApp.new<Intent>(38, 12)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message5") && !app.contains("Message0")
+    press(mut s, terminal.KEY_PAGE_UP)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message0") && !app.contains("Message5")
+    press(mut s, terminal.KEY_ENTER)
+    assert s.editor.text() == "draft"
+    s.client.streaming.push(botlib.client.Item { id: "reply", turn: "t", kind: "assistant_text", text: "Incoming", status: "" })
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message0") && app.contains("History")
+    press(mut s, terminal.KEY_PAGE_DOWN)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message3") && !app.contains("Incoming")
+    press(mut s, terminal.KEY_PAGE_DOWN)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Incoming") && app.contains("draft")
+    s.client.host.role = "viewer"
+    press(mut s, terminal.KEY_PAGE_UP)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("History") && !writable(s)
+    press(mut s, terminal.KEY_ESCAPE)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Incoming") && !writable(s)
+  }
+}

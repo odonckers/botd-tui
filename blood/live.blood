@@ -10,6 +10,7 @@ struct Live {
   bound: str = "",
   disconnected: bool = false,
   active: bool = true,
+  history: Anchor = Anchor {},
   review: bool = false,
   choice: u64 = 0,
   displayed_id: str = "",
@@ -57,9 +58,13 @@ fn diagnostic(code: str) -> str {
   }
 }
 
+fn interactive(s: Live) -> bool {
+  s.active && s.client.live && s.client.exists && s.client.epoch == s.epoch && s.width >= 34 && s.height >= 10
+}
+
 fn writable(s: Live) -> bool {
-  s.active && s.client.live && s.client.exists && s.client.epoch == s.epoch && s.client.host.role == "operator"
-    && s.client.inflight.is_empty() && s.client.unknown.is_empty() && s.width >= 34 && s.height >= 10
+  interactive(s) && s.history.id.is_empty() && s.client.host.role == "operator"
+    && s.client.inflight.is_empty() && s.client.unknown.is_empty()
 }
 
 fn turn_id(c: botlib.client.Client) -> str {
@@ -215,9 +220,55 @@ fn activity(c: botlib.client.Client, inline_from: u64, budget: u64, mut v: tui.V
   }
 }
 
+struct Anchor {
+  id: str = "",
+  turn: str = "",
+  channel: str = "",
+}
+
+fn anchor(c: botlib.client.Client, i: u64) -> Anchor {
+  if i < c.items.len() { return Anchor { id: c.items[i].id.clone() } }
+  let item = c.streaming[i - c.items.len()]
+  Anchor { id: item.id.clone(), turn: item.turn.clone(), channel: item.kind.clone() }
+}
+
+fn page_start(s: Live, tail: u64) -> u64 {
+  if !s.history.id.is_empty() {
+    for i in 0..tail {
+      if i < s.client.items.len() {
+        if s.history.turn.is_empty() && s.client.items[i].id == s.history.id { return i }
+      } else {
+        let item = s.client.streaming[i - s.client.items.len()]
+        if item.id == s.history.id && item.turn == s.history.turn && item.kind == s.history.channel { return i }
+      }
+    }
+  }
+  tail
+}
+
+// Hold the first visible item steady while new messages arrive.
+fn browse(mut s: Live, code: u32, mods: u8) -> bool {
+  if s.review || mods != 0 || (code != terminal.KEY_PAGE_UP && code != terminal.KEY_PAGE_DOWN && code != terminal.KEY_ESCAPE) {
+    return !s.history.id.is_empty()
+  }
+  if code == terminal.KEY_ESCAPE {
+    let browsing = !s.history.id.is_empty()
+    s.history = Anchor {}
+    return browsing
+  }
+  let limit = s.height.to_u64() - 9
+  let count = s.client.items.len() + s.client.streaming.len()
+  let tail = if count > limit { count - limit } else { 0u64 }
+  let start = page_start(s, tail)
+  let next = page_step(start, limit, code == terminal.KEY_PAGE_DOWN)
+  s.history = if next < tail { anchor(s.client, next) } else { Anchor {} }
+  true
+}
+
 fn thread(mut s: Live, mut v: tui.View<Intent>) {
   let width = v.width()
   let height = v.height()
+  if s.epoch != s.client.epoch { s.history = Anchor {} }
   if width != s.width || height != s.height || s.epoch != s.client.epoch {
     s.choice = 0
     s.review = false
@@ -285,10 +336,13 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     // separately so inline activity never displaces the latest reply.
     let available = height.to_u64() - 5 - (if s.client.pending.is_empty() { 0u64 } else { 1u64 })
     let limit = height.to_u64() - 9
-    let start = if count > limit { count - limit } else { 0u64 }
+    let tail = if count > limit { count - limit } else { 0u64 }
+    let start = page_start(s, tail)
+    if start == tail { s.history = Anchor {} }
+    let end = if start < tail { start + limit } else { count }
     v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
       v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
-        for i in start..count {
+        for i in start..end {
           if i < s.client.items.len() { line(s.client, s.client.items[i], mut v) }
           else { line(s.client, s.client.streaming[i - s.client.items.len()], mut v) }
         }
@@ -297,13 +351,19 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
         v.col(tui.Box { width: .fixed(26) }) { mut v => activity(s.client, s.client.items.len(), available, mut v) }
       }
     }
-    if !wide { activity(s.client, start, available - (count - start), mut v) }
+    if !wide { activity(s.client, start, available - (end - start), mut v) }
     if !s.client.pending.is_empty() {
       v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
     }
     v.text(status(s), .{ foreground: ink })
+    if !s.history.id.is_empty() {
+      v.text("History  ${start + 1}-${end} of ${count}", .{ bold: true })
+      v.text("PgUp/PgDn   Esc live   ^Q quit")
+      return
+    }
     tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper, foreground: normal, placeholder_color: normal })
     if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
+    else if width >= 55 && tail > 0 { v.text("Enter send Tab review PgUp history ^K stop ^Q quit") }
     else { v.text("Enter send Tab review ^K stop ^Q quit") }
   }
 }

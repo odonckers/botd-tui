@@ -1,0 +1,6 @@
+namespace pulse
+
+fn page_step(start: u64, limit: u64, newer: bool) -> u64 {
+  if newer { return start + limit }
+  if start > limit { start - limit } else { 0u64 }
+}
