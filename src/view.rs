@@ -33,6 +33,7 @@ const BAR_LABEL: u16 = 24;
 #[derive(Debug, Default)]
 pub struct Layout {
     pub center: Option<Rect>,
+    pub tabs: Vec<(Rect, ThreadId)>,
     /// The conversation's box, with the session's title on its top edge,
     /// and the lines of text inside it.
     pub transcript_box: Rect,
@@ -139,6 +140,11 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
             None
         };
 
+    let tabs = if side_open && !wide {
+        Vec::new()
+    } else {
+        crate::tabs::layout(model, data, &mut main)
+    };
     let (composer_height, pad) = composer_size(model, main);
 
     let transcript_box = Rect::new(main.x, main.y, main.width, main.height - composer_height);
@@ -182,6 +188,7 @@ pub fn layout(model: &Model, data: &Data) -> Layout {
     let mut transcript = conversation_panel(model.look).inner(transcript_box);
     crate::leader::reserve(model, data, &mut transcript);
     Layout {
+        tabs,
         center,
         transcript,
         transcript_box,
@@ -288,8 +295,7 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
         }
     }
     let live = contexts(model, data);
-    let rex_thread =
-        model.host == Host::Rex && crate::center::selected_thread(model, data).is_some();
+    let selected = crate::center::selected_thread(model, data).is_some();
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
@@ -322,7 +328,9 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
                 || (spec.action == Action::Compose && model.draft_key().is_none())
                 || (matches!(spec.action, Action::Compose | Action::Send) && read_only(data))
                 || (spec.action == Action::WriteContact && !crate::contacts::can_write(model, data))
-                || (matches!(spec.action, Action::NewTab | Action::Split(_)) && !rex_thread)
+                || (spec.action == Action::NewTab && !selected)
+                || (matches!(spec.action, Action::Split(_))
+                    && !(selected && model.host == Host::Rex))
                 || matches!(spec.action, Action::Tool(kind) if !crate::tools::available(model, data, kind))
             {
                 continue;
@@ -635,6 +643,7 @@ pub(crate) fn paint(
     let mut slot = None;
     let layout = layout(model, data);
     if !layout.side_overlay {
+        crate::tabs::draw(frame, model, data, &layout.tabs);
         slot = conversation(
             frame,
             model,

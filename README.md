@@ -42,6 +42,12 @@ Tasks appear in a list on the right at 80 columns. The composer uses the termina
 
 Legacy `[tui]` keys `border` and `panes` are accepted and ignored. No file is rewritten. Set `NO_COLOR=1` for monochrome output and ASCII dividers.
 
+## Conversation tabs
+
+In a standard terminal, press **Ctrl+X p** to open the Command Center. Search for an existing bot or worker and press **Ctrl+T**. The current conversation stays in its own tab. Select an already open thread to return to it. Each draft stays in memory with its thread.
+
+Use **Ctrl+X [** and **Ctrl+X ]** to move between tabs, or click a title. **Ctrl+X c** closes the current tab when another is available. Its task keeps running. A `*` marks running work and `!` marks an open decision. Only the visible thread subscribes to its transcript. The shell supplies the other tabs’ status. Tabs belong to the current connection and are never saved to disk.
+
 ## Rex tabs and splits
 
 Start `botui --host nas attach chief` inside [Rex](https://www.superlogical.com/rex/docs/what-is-rex), replacing the host alias and bot name with yours. Keep `botui` on the Rex server’s login PATH. In the Command Center, highlight an existing conversation with the arrows. Use **Ctrl+T** for each bot you want in its own tab. Highlight a worker to follow its progress beside the standing conversation.
@@ -113,7 +119,7 @@ skip_when_visible = true   # tell the server which thread is on screen
 
 ## How botui uses botd-client
 
-`src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. See [Write a front end](https://botd.sh/protocols/front-end) for the protocol. A front end in another language follows the same steps with its own package from [botd-sdk](https://github.com/odonckers/botd-sdk):
+`src/main.rs` establishes the connection and `src/runtime/directory.rs` handles contacts. See [Write a front end](https://botd.sh/protocols/front-end) for the protocol. A front end in another language follows the same steps with its own package from [botlib](https://github.com/odonckers/botlib):
 
 1. Pick a host from botd's `[hosts]` with `Host::pick`, and connect with `Client::connect`, naming botd as the autostart command for a socket route.
 2. Wait for the first shell snapshot with `client.subscribe_shell()` or, for operator thread attachment, `client.subscribe_management()`. Keep the same subscription for live updates. Its contents depend on the connection and role. Read contacts with `session_contacts` separately.

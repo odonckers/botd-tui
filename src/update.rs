@@ -576,6 +576,9 @@ fn open_viewer(model: &mut Model, data: &Data, split: Option<crate::Split>) -> V
     };
     if model.host == Host::Plain {
         model.overlay = None;
+        if split.is_none() {
+            crate::tabs::add(model, data, id);
+        }
         open(model, Pick::Thread(id));
         return Vec::new();
     }
@@ -651,6 +654,9 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
             task_action(model, action, data);
         }
         Action::Tool(kind) => return open_tool(model, data, kind),
+        Action::PreviousTab | Action::NextTab | Action::CloseTab => {
+            crate::tabs::navigate(model, data, action);
+        }
         Action::NewTab => return open_viewer(model, data, None),
         Action::Split(direction) => return open_viewer(model, data, Some(direction)),
         Action::ToggleSide => toggle_side(model),
@@ -718,17 +724,19 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
         | Action::Visual
         | Action::VisualLine
         | Action::SwapEnds => vim::vim(model, action, typed),
-        Action::WriteContact => {
-            if crate::contacts::can_write(model, data) {
-                choose(model, Context::Picker, data);
-                if let Some(selection) = &mut model.directory.intent {
-                    selection.write = true;
-                }
-            }
-        }
+        Action::WriteContact => write_contact(model, data),
         Action::Choose => return choose_and_run(model, context, data),
     }
     Vec::new()
+}
+
+fn write_contact(model: &mut Model, data: &Data) {
+    if crate::contacts::can_write(model, data) {
+        choose(model, Context::Picker, data);
+        if let Some(selection) = &mut model.directory.intent {
+            selection.write = true;
+        }
+    }
 }
 
 /// Interrupting the running turn, or answering the open request.
@@ -1209,6 +1217,7 @@ pub(crate) fn open(model: &mut Model, pick: Pick) {
     }
     match pick {
         Pick::Thread(id) => {
+            crate::tabs::replace(model, id);
             model.screen = Screen::Thread(id);
             model.focus = Focus::Transcript;
         }
@@ -1249,6 +1258,10 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
     match mouse.kind {
         MouseEventKind::Down(MouseButton::Left) => {
             model.notice = None;
+            if let Some((_, id)) = layout.tabs.iter().find(|(r, _)| hit(*r, x, y)) {
+                crate::tabs::select(model, data, *id);
+                return vec![];
+            }
             if let Some((_, action)) = layout.bar_targets.iter().find(|(r, _)| hit(*r, x, y)) {
                 let context = bar_context(model, data, action);
                 return run(model, context, *action, data);
@@ -1306,37 +1319,41 @@ fn pointer(model: &mut Model, mouse: MouseEvent, data: &Data) -> Vec<Effect> {
         }
         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
             let up = mouse.kind == MouseEventKind::ScrollUp;
-            let action = if up { Action::Up } else { Action::Down };
-            match &mut model.overlay {
-                Some(Overlay::Picker(_)) => {
-                    movement(model, Context::Picker, action, 1, data, &layout);
-                }
-                Some(Overlay::Task { .. }) => {
-                    movement(model, Context::Task, action, 1, data, &layout);
-                }
-                Some(Overlay::Output { .. }) => {
-                    movement(model, Context::Output, action, WHEEL.into(), data, &layout);
-                }
-                Some(Overlay::Help { scroll } | Overlay::Details { scroll, .. }) => {
-                    *scroll = if up {
-                        scroll.saturating_sub(WHEEL)
-                    } else {
-                        scroll.saturating_add(WHEEL)
-                    };
-                }
-                None => {
-                    let max = view::max_scroll(model, data, &layout);
-                    model.scroll = if up {
-                        model.scroll.saturating_add(WHEEL).min(max)
-                    } else {
-                        model.scroll.saturating_sub(WHEEL)
-                    };
-                }
-            }
+            scroll(model, data, &layout, up);
         }
         _ => {}
     }
     Vec::new()
+}
+
+fn scroll(model: &mut Model, data: &Data, layout: &view::Layout, up: bool) {
+    let action = if up { Action::Up } else { Action::Down };
+    match &mut model.overlay {
+        Some(Overlay::Picker(_)) => {
+            movement(model, Context::Picker, action, 1, data, layout);
+        }
+        Some(Overlay::Task { .. }) => {
+            movement(model, Context::Task, action, 1, data, layout);
+        }
+        Some(Overlay::Output { .. }) => {
+            movement(model, Context::Output, action, WHEEL.into(), data, layout);
+        }
+        Some(Overlay::Help { scroll } | Overlay::Details { scroll, .. }) => {
+            *scroll = if up {
+                scroll.saturating_sub(WHEEL)
+            } else {
+                scroll.saturating_add(WHEEL)
+            };
+        }
+        None => {
+            let max = view::max_scroll(model, data, layout);
+            model.scroll = if up {
+                model.scroll.saturating_add(WHEEL).min(max)
+            } else {
+                model.scroll.saturating_sub(WHEEL)
+            };
+        }
+    }
 }
 
 /// A tap in the task pane: a decision opens its session, a task its menu,

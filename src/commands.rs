@@ -104,6 +104,7 @@ pub fn allowed(model: &Model, data: &Data, a: A) -> bool {
                 && live(model, data)
                 && (a != A::Interrupt || view::turn_in_flight(model, data))
         }
+        A::PreviousTab | A::NextTab | A::CloseTab => crate::tabs::active(model, data).is_some(),
         A::Tool(kind) => crate::tools::available(model, data, kind),
         A::ToggleOutput => data
             .mirror(model)

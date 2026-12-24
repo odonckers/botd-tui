@@ -1,4 +1,4 @@
-# botd-tui
+# botui
 
 Follow [odonckers/conventions](https://github.com/odonckers/conventions) for the rules every odonckers repository shares. This file adds only this project's own.
 

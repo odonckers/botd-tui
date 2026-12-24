@@ -153,6 +153,7 @@ pub struct Model {
     /// for a new session.
     pub home: String,
     pub screen: Screen,
+    pub(crate) tabs: Vec<ThreadId>,
     pub focus: Focus,
     pub overlay: Option<Overlay>,
     /// Lines scrolled up from the end of the transcript. 0 follows it.
@@ -234,6 +235,7 @@ impl Model {
         Self {
             home,
             screen: Screen::Empty,
+            tabs: Vec::new(),
             focus: Focus::Transcript,
             overlay: Some(Overlay::Picker(Picker::default())),
             scroll: 0,

@@ -21,6 +21,7 @@ mod output;
 mod rex;
 mod runtime;
 mod side;
+mod tabs;
 mod tasks;
 mod theme;
 mod tools;
