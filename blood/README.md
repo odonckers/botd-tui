@@ -111,3 +111,7 @@ The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in a
 - Exercise live revocation, a committed change with a lost reply and queued cancellation on a disposable host. The Linux trials cover loopback SSH, host-key rejection and a bridge killed while awaiting a reply. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
 - In Rex, exercise the Rust harness and Heme separately. With approval required, run `botd new --project "$PWD" --model heme/default "probe"`. Attach the returned session UUID, compare the request with a second client, answer once, interrupt during streaming and reopen with `botui attach --session "$SESSION_ID"`. Verify the same history. Keep the Rust fallback through independent qualification.
 - Compare the one-color mark at 16 px against approved artwork. Check light and low-color palettes, cursor and selection on actual terminals. Linux PTY checks alone cannot qualify other platforms.
+
+## Package checks
+
+The GitHub Actions job `blood` verifies the Linux x86-64 Blood 0.0.22 archive against SHA-256 `f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b`. It fetches locked packages, checks for lockfile drift, runs both test engines on their supported scopes, lints, builds the executable and runs both PTY probes. It installs the daemon by exact Git revision. No sibling source checkout or installed Pulse binary is required. The existing `rust` job covers BotUI. Branch protection and release configuration are unchanged.
