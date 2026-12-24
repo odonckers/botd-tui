@@ -122,7 +122,9 @@ def exercise(root, env):
     for quit_key in (None, b"\x11", b"\x03"):
         # Hold the disposable bridge before the send so it cannot acknowledge it.
         with terminal(env, "attach", "--thread", thread, exit_code=1) as (fd, proc):
-            read(fd, b"Write a message")
+            # This client has no local answer or cancellation history.
+            frame = read(fd, b"Write a message")
+            assert b"Answer  Reject once" in frame and b"Turn  Interrupted" in frame, frame
             with bridge_handle(proc) as handle:
                 signal.pidfd_send_signal(handle.fileno(), signal.SIGSTOP)
                 try:

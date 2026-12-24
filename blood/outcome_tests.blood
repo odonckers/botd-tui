@@ -1,0 +1,114 @@
+namespace pulse
+
+fn resolved_read() -> Live {
+  let s = live("thread")
+  s.client.live = true
+  s.client.exists = true
+  s.client.turns.push(botlib.client.Turn { id: "t", phase: "settled", outcome: "interrupted" })
+  s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "tool", text: "read", status: "failed" })
+  s.client.resolved.push(botlib.client.Resolved {
+    id: "r", turn: "t", resolution: "answered", answer: "choose", option: "opaque", label: "Reject",
+  })
+  s
+}
+
+test "an interrupted turn shows the chosen label independently of tool status" {
+  let s = resolved_read()
+  let app = tui.TestApp.new_mono<Intent>(96, 16)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Interrupted")
+  assert app.contains("Answer  Reject")
+  assert !app.contains("opaque")
+  app.resize(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Interrupted")
+  assert app.contains("Answer  Reject")
+  assert app.text().split("Tool  Failed  read").len() == 2
+  assert app.contains("Write a message")
+}
+
+test "an interrupt request alone is neither an idle task nor a confirmed cancellation" {
+  let s = live("thread")
+  s.client.live = true
+  s.client.exists = true
+  s.client.turns.push(botlib.client.Turn { id: "a", phase: "running", interrupted: true })
+  s.client.items.push(botlib.client.Item { id: "i", turn: "a", kind: "assistant_message", text: "valueCancelled", status: "completed" })
+  let app = tui.TestApp.new_mono<Intent>(80, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Interrupt requested")
+  assert app.contains("valueCancelled")
+  assert !app.contains("Turn  Interrupted") && !app.contains("Task  Idle")
+  s.client.turns[0].phase = "settled"
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Task  Idle") && app.contains("valueCancelled")
+  assert !app.contains("Turn  Interrupted")
+}
+
+test "queued cancellation is a turn fact even without a tool" {
+  let s = live("thread")
+  s.client.live = true
+  s.client.exists = true
+  s.client.turns.push(botlib.client.Turn { id: "a", phase: "cancelled" })
+  let app = tui.TestApp.new_mono<Intent>(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Cancelled")
+  assert app.contains("Write a message")
+}
+
+test "the same expired request can accompany interruption or failure" {
+  let s = resolved_read()
+  s.client.resolved[0].resolution = "expired"
+  s.client.items[0].status = "interrupted"
+  let app = tui.TestApp.new_mono<Intent>(80, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Interrupted") && app.contains("Request  Expired")
+  assert !app.contains("Reject")
+  s.client.turns[0].outcome = "failed"
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Failed") && app.contains("Request  Expired")
+  assert app.contains("Tool  Interrupted  read")
+}
+
+test "an answer never leaks into the next turn or becomes an opaque or clipped label" {
+  let s = resolved_read()
+  let app = tui.TestApp.new_mono<Intent>(90, 14)
+  for label in ["", "Reject\n", "Reject ", "This long option would be cut off"] {
+    s.client.resolved[0].label = label.clone()
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Request  Answered")
+    assert !app.contains("opaque") && !app.contains("Answer  ")
+  }
+  s.client.turns.push(botlib.client.Turn { id: "b", phase: "running" })
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !app.contains("Answered") && !app.contains("Turn  Interrupted")
+}
+
+test "an active turn stays visible ahead of queued turns without claiming which tool was answered" {
+  let s = resolved_read()
+  s.client.turns[0].phase = "finishing"
+  s.client.turns.push(botlib.client.Turn { id: "b", phase: "queued" })
+  s.client.resolved.push(botlib.client.Resolved {
+    id: "second", turn: "t", resolution: "expired", answer: "", option: "", label: "",
+  })
+  let app = tui.TestApp.new_mono<Intent>(80, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Interrupted")
+  assert app.contains("Multiple requests resolved")
+  assert !app.contains("Answer  Reject")
+  s.client.turns[0].phase = "settled"
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Task  queued")
+  assert !app.contains("Turn  Interrupted") && !app.contains("Multiple requests")
+}
+
+test "completion and the recorded answer are independent of the interrupt flag" {
+  let s = resolved_read()
+  s.client.turns[0].interrupted = true
+  s.client.turns[0].outcome = "completed"
+  s.client.resolved[0].label = "Allow once"
+  s.client.items[0].status = "completed"
+  let app = tui.TestApp.new_mono<Intent>(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Answer  Allow once") && app.contains("Turn  Completed")
+  assert !app.contains("Interrupt")
+}
