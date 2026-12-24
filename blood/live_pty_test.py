@@ -50,6 +50,7 @@ def peer():
 
 @contextmanager
 def terminal(env, *args, exit_code=0):
+    from pty_test import read, resize, restored
     master, slave = os.openpty()
     before = termios.tcgetattr(slave)
     resize(slave, 24, 100)
@@ -61,7 +62,6 @@ def terminal(env, *args, exit_code=0):
             os.write(master, b"\x11")
             read(master, b"\x1b[?1049l")
         assert proc.wait(timeout=4) == exit_code
-        from pty_test import restored
         restored(master, slave, before)
     finally:
         if proc.poll() is None:

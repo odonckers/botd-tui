@@ -19,7 +19,7 @@ python3 -B socket_test.py
 ./pulse --fixture
 ```
 
-The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/d0746fd1235eb27685c22ec01bc67c2fba6cf5d2/blood). Terminal and tui receive environment and FFI access. Botlib has FFI access for peer checks and socket I/O. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/912d69bda704a868de87102ac24e81aeb1ff1899/blood). Terminal and tui receive environment and FFI access. Botlib has FFI access for peer checks and socket I/O. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
 ## Select a conversation
 
@@ -37,6 +37,10 @@ Bare Pulse selects local chief. An omitted bot name selects chief on the selecte
 Bare Pulse and `--host local` connect to the current user's running botd over Wire v1. Pulse checks the peer UID before sending hello. It uses `$XDG_RUNTIME_DIR/botd/server.sock` when the runtime directory is absolute. Otherwise it uses `$XDG_STATE_HOME/botd/run/server.sock`, defaulting to `$HOME/.local/state/botd/run/server.sock`. A failed socket connection stops the session. Set `PULSE_LOCAL=bridge` explicitly to run the matching `botd bridge` instead.
 
 A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. The loopback test below covers one explicit SSH route.
+
+### Check daemon compatibility
+
+Bare Pulse needs Wire v1 operator access, `subscribe_management` and thread subscriptions. A build reporting `unknown_method` lacks a requested operation. Check the daemon on the displayed route. Pulse stops without switching hosts. A version string alone cannot establish support. The source revision below supports these subscriptions. The GitHub 0.2.0 archive and a source build can report the same version and expose different commands.
 
 For a temporary PATH installation alongside BotUI, run
 

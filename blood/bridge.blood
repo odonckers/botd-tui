@@ -68,63 +68,47 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
   empty
 }
 
-linear enum Transport {
-  Bridge(std.sys.IoChild),
-  Socket(botlib.local.Link),
-  Busy,
+fn abort_bridge(move child: Option<std.sys.IoChild>) needs { std.sys.Process } {
+  if move child is .Some(proc) { std.sys.IoChild.abort(move proc) }
 }
 
-fn close(move link: Transport) needs { std.os.Libc, std.sys.Process } {
-  match move link {
-    .Bridge(child) => std.sys.IoChild.abort(move child),
-    .Socket(sock) => botlib.local.Link.close(move sock),
-    .Busy => {},
-  }
-}
-
-fn write(mut link: Transport, data: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Process } {
+fn bridge_write(mut child: std.sys.IoChild, data: std.bytes.Bytes) -> bool {
   if data.is_empty() { return true }
-  match std.mem.replace(mut link, Transport.Busy) {
-    .Bridge(child) => {
-      let ok = try { child.write_all(data.view_of())?; true } catch { std.sys.IoError { .. } => false }
-      close(std.mem.replace(mut link, Transport.Bridge(move child)))
-      ok
-    },
-    .Socket(sock) => {
-      let ok = sock.write(data.view_of(), 1000)
-      close(std.mem.replace(mut link, Transport.Socket(move sock)))
-      ok
-    },
-    .Busy => false,
-  }
+  try { child.write_all(data.view_of())?; true } catch { std.sys.IoError { .. } => false }
 }
 
-fn poll(mut link: Transport, mut buf: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Process } {
-  match std.mem.replace(mut link, Transport.Busy) {
-    .Bridge(child) => {
-      let ok = try { child.read_stdout_within(mut buf, 0)? > 0 } catch {
-        std.sys.IoError { kind, .. } => kind == std.sys.IoKind.TimedOut,
-      }
-      close(std.mem.replace(mut link, Transport.Bridge(move child)))
-      ok
-    },
-    .Socket(sock) => {
-      let result = sock.read(0)
-      close(std.mem.replace(mut link, Transport.Socket(move sock)))
-      match result {
-        .Timeout => true,
-        .Data(data) => { buf.push_bytes(data.view_of()); true },
-        .Eof | .Error => false,
-      }
-    },
-    .Busy => false,
-  }
+struct BridgeClock {
+  received: u64,
+  beat: u64,
 }
 
-fn session(mut s: Live, mut child: Transport) -> bool needs {
+fn bridge_poll(mut child: std.sys.IoChild, mut c: botlib.client.Client, mut clock: BridgeClock, now: u64, mut buf: std.bytes.Bytes) -> botlib.local.Poll {
+  buf.clear()
+  let n = try { child.read_stdout_within(mut buf, 0)? } catch {
+    std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { 1u64 } else { 0u64 },
+  }
+  if n == 0 { return .Closed }
+  if !buf.is_empty() {
+    let before = c.received
+    let reply = c.feed(buf.view_of())
+    if c.received != before { clock.received = now }
+    if c.closed || !bridge_write(mut child, reply) { return .Closed }
+  }
+  let ms = c.host.heartbeat_ms
+  if ms > 0 && ms <= 600000 {
+    if (now - clock.received) / 1000000 >= 3 * ms { return .Closed }
+    if (now - clock.beat) / 1000000 >= ms {
+      if !bridge_write(mut child, botlib.heartbeat()) { return .Closed }
+      clock.beat = now
+    }
+  } else if now - clock.received > 10000000000 { return .Closed }
+  if buf.is_empty() { .Idle } else { .Progress }
+}
+
+// The view and the local session take turns owning one client. No transcript copy.
+fn session(mut s: Live, mut local: botlib.local.Session, mut bridge: Option<std.sys.IoChild>) -> bool needs {
   std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
 } {
-  if !write(mut child, s.client.start()) { return false }
   let cfg = tui.RunConfig { title: "Pulse", mouse: false, kitty: false }
   let h = tui.open_host(cfg)
   defer terminal.Host.close(move h)
@@ -137,30 +121,29 @@ fn session(mut s: Live, mut child: Transport) -> bool needs {
   let scratch: [u8; 4096] = [0; 4096]
   let events = Vec.with_capacity<terminal.Event>(64)
   let buf = std.bytes.Bytes.new()
-  let received = h.now()
-  let beat = received
+  let clock = BridgeClock { received: h.now(), beat: h.now() }
   while h.is_tty() {
     let now = h.now()
-    buf.clear()
-    if !poll(mut child, mut buf) { s.disconnected = true; return false }
-    if !buf.is_empty() {
-      received = now
-      let waiting = !s.client.inflight.is_empty()
-      let reply = s.client.feed(buf.view_of())
-      if waiting && s.client.inflight.is_empty() { s.receipt_epoch = s.client.epoch }
-      if s.client.closed { return false }
-      if !same_identity(mut s) { s.client.error = "identity_changed"; return false }
-      if !write(mut child, reply) { s.disconnected = true; return false }
-      rt.mark_dirty()
+    let waiting = !s.client.inflight.is_empty()
+    let result = if std.mem.replace(mut bridge, .None) is .Some(child) {
+      let step = bridge_poll(mut child, mut s.client, mut clock, now, mut buf)
+      abort_bridge(std.mem.replace(mut bridge, .Some(move child)))
+      step
+    } else {
+      std.mem.swap(mut s.client, mut local.client)
+      let step = local.poll(0)
+      std.mem.swap(mut s.client, mut local.client)
+      step
     }
-    let ms = s.client.host.heartbeat_ms
-    if ms > 0 && ms <= 600000 {
-      if (now - received) / 1000000 >= 3 * ms { s.disconnected = true; return false }
-      if (now - beat) / 1000000 >= ms {
-        if !write(mut child, botlib.heartbeat()) { s.disconnected = true; return false }
-        beat = now
-      }
-    } else if now - received > 10000000000 { return false }
+    match result {
+      .Closed => { s.disconnected = true; return false },
+      .Progress => {
+        if waiting && s.client.inflight.is_empty() { s.receipt_epoch = s.client.epoch }
+        if !same_identity(mut s) { s.client.error = "identity_changed"; return false }
+        rt.mark_dirty()
+      },
+      .Idle => {},
+    }
     if rt.is_dirty() {
       rt.render(now) { mut v => thread(mut s, mut v) }
       if !rt.flush(mut h) { return false }
@@ -176,7 +159,19 @@ fn session(mut s: Live, mut child: Transport) -> bool needs {
         return true
       }
       let data = try { handle(mut s, ev, rt.rx.view_of())? } catch { std.os.Errno { .. } => return false }
-      if !write(mut child, data) { return false }
+      if !data.is_empty() {
+        let sent = if std.mem.replace(mut bridge, .None) is .Some(child) {
+          let ok = bridge_write(mut child, data)
+          abort_bridge(std.mem.replace(mut bridge, .Some(move child)))
+          ok
+        } else {
+          std.mem.swap(mut s.client, mut local.client)
+          let ok = local.write(data.view_of(), 1000)
+          std.mem.swap(mut s.client, mut local.client)
+          ok
+        }
+        if !sent { return false }
+      }
       rt.mark_dirty()
     }
   }
@@ -212,14 +207,19 @@ fn attach(cmd: Command) -> u8 needs {
   let opts = std.sys.SpawnOptions.piped()
   opts.stderr = .Null
   let s = selected(cmd)
+  let wire = botlib.local.session(path, botlib.client.open(""))
+  defer botlib.local.Session.close(move wire)
   for attempt in 0..2 {
     s.disconnected = false
-    let transport = if direct {
-      let .Some(link) = botlib.local.open(path) else {
+    let transport: Option<std.sys.IoChild> = if direct {
+      std.mem.swap(mut s.client, mut wire.client)
+      let ok = wire.connect()
+      std.mem.swap(mut s.client, mut wire.client)
+      if !ok {
         std.sys.Stdio.eprintln("Error: cannot verify local botd socket. Check daemon and access.")
         return 1
       }
-      Transport.Socket(move link)
+      .None
     } else {
       let child = try { std.sys.spawn_io(bridge, opts)? } catch {
         std.sys.IoError { .. } => {
@@ -227,11 +227,19 @@ fn attach(cmd: Command) -> u8 needs {
           return 1
         },
       }
-      Transport.Bridge(move child)
+      if !bridge_write(mut child, s.client.start()) {
+        std.sys.IoChild.abort(move child)
+        break
+      }
+      .Some(move child)
     }
-    defer close(move transport)
-    let quit = session(mut s, mut transport)
-    s.client.lost()
+    defer abort_bridge(move transport)
+    let quit = session(mut s, mut wire, mut transport)
+    if direct {
+      std.mem.swap(mut s.client, mut wire.client)
+      wire.disconnect()
+      std.mem.swap(mut s.client, mut wire.client)
+    } else { s.client.lost() }
     if quit && s.client.unknown.is_empty() { return 0 }
     if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
       || !s.client.error.is_empty() || attempt == 1 { break }
@@ -244,6 +252,10 @@ fn attach(cmd: Command) -> u8 needs {
     std.sys.Stdio.eprintln("Error: outcome unknown for command ${s.client.unknown}. Pulse stopped sending.")
     std.sys.Stdio.eprintln("Check thread ${clean(s.bound)} on the original daemon (${clean(s.server)}).")
     std.sys.Stdio.eprintln("Do not resend. Verify the command in botd history or ask the operator to check this ID.")
+  } else if s.client.error == "unknown_method" {
+    let host = if local { "local" } else { clean(cmd.host) }
+    let required = if cmd.thread.is_empty() { "subscribe_management and thread subscriptions" } else { "thread subscriptions" }
+    std.sys.Stdio.eprintln("Error: incompatible botd on ${host}. Check support for ${required} (unknown_method).")
   } else if !s.client.error.is_empty() {
     std.sys.Stdio.eprintln("Error: ${diagnostic(s.client.error)}")
   } else {
