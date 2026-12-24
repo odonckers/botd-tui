@@ -21,7 +21,7 @@ Look for **FIXTURE** and **Allow file access?** Press **Tab**, then **d**. Check
 
 ## Open a live conversation
 
-Use a disposable local daemon with synthetic requests. Put its matching `botd` on your `PATH` so Pulse can start `botd bridge`. If you need a test daemon, the [live Linux test](blood/README.md#live-linux-test) starts one and exercises both answers automatically.
+Use a disposable local daemon with synthetic requests. Pulse opens its local Unix socket directly. See [socket paths and the optional bridge](blood/README.md#select-a-conversation). If you need a test daemon, the [live Linux test](blood/README.md#live-linux-test) starts one and exercises both answers automatically.
 
 From `blood/`, run `./pulse` to open the local `chief` conversation. To open a specific thread, set `THREAD_ID` to its full UUID and run
 

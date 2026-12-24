@@ -59,6 +59,7 @@ jobs:
           blood lint
           blood build -o ./pulse
           python3 -B pty_test.py
+          python3 -B socket_test.py
       - name: Exercise Pulse on a disposable daemon
         run: |
           cargo install --git https://github.com/odonckers/botd.git \
