@@ -12,9 +12,10 @@ Lock {
       name: "botlib"
       url: "https://github.com/odonckers/botlib.git"
       version: "0.1.0"
-      commit: "916570d92dc2d81a8f0aff3f402903aba173ee76"
-      hash: "blake3:58bc4e30afdcf1a6231ea3f328da86d0cdd9e4edccf4fca9a7d73bb69a8836eb"
+      commit: "d0746fd1235eb27685c22ec01bc67c2fba6cf5d2"
+      hash: "blake3:33c16a9d30f627ca9bf7b8fa255d37671970d5dd8e1147844dfc372f0b562532"
       path: "blood"
+      allow_ffi: true
     }
     LockedDep {
       name: "fuzzy"

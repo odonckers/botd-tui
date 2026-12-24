@@ -68,13 +68,61 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
   empty
 }
 
-fn write(mut child: std.sys.IoChild, data: std.bytes.Bytes) -> bool {
-  if data.is_empty() { return true }
-  try { child.write_all(data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+linear enum Transport {
+  Bridge(std.sys.IoChild),
+  Socket(botlib.local.Link),
+  Busy,
 }
 
-fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
-  std.sys.Env, std.sys.Random, std.sys.Clock, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
+fn close(move link: Transport) needs { std.os.Libc, std.sys.Process } {
+  match move link {
+    .Bridge(child) => std.sys.IoChild.abort(move child),
+    .Socket(sock) => botlib.local.Link.close(move sock),
+    .Busy => {},
+  }
+}
+
+fn write(mut link: Transport, data: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Process } {
+  if data.is_empty() { return true }
+  match std.mem.replace(mut link, Transport.Busy) {
+    .Bridge(child) => {
+      let ok = try { child.write_all(data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+      close(std.mem.replace(mut link, Transport.Bridge(move child)))
+      ok
+    },
+    .Socket(sock) => {
+      let ok = sock.write(data.view_of(), 1000)
+      close(std.mem.replace(mut link, Transport.Socket(move sock)))
+      ok
+    },
+    .Busy => false,
+  }
+}
+
+fn poll(mut link: Transport, mut buf: std.bytes.Bytes) -> bool needs { std.os.Libc, std.sys.Process } {
+  match std.mem.replace(mut link, Transport.Busy) {
+    .Bridge(child) => {
+      let ok = try { child.read_stdout_within(mut buf, 0)? > 0 } catch {
+        std.sys.IoError { kind, .. } => kind == std.sys.IoKind.TimedOut,
+      }
+      close(std.mem.replace(mut link, Transport.Bridge(move child)))
+      ok
+    },
+    .Socket(sock) => {
+      let result = sock.read(0)
+      close(std.mem.replace(mut link, Transport.Socket(move sock)))
+      match result {
+        .Timeout => true,
+        .Data(data) => { buf.push_bytes(data.view_of()); true },
+        .Eof | .Error => false,
+      }
+    },
+    .Busy => false,
+  }
+}
+
+fn session(mut s: Live, mut child: Transport) -> bool needs {
+  std.sys.Process, std.sys.Env, std.sys.Random, std.sys.Clock, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
 } {
   if !write(mut child, s.client.start()) { return false }
   let cfg = tui.RunConfig { title: "Pulse", mouse: false, kitty: false }
@@ -94,10 +142,7 @@ fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
   while h.is_tty() {
     let now = h.now()
     buf.clear()
-    let n = try { child.read_stdout_within(mut buf, 0)? } catch {
-      std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { 1u64 } else { 0u64 },
-    }
-    if n == 0 { s.disconnected = true; return false }
+    if !poll(mut child, mut buf) { s.disconnected = true; return false }
     if !buf.is_empty() {
       received = now
       let waiting = !s.client.inflight.is_empty()
@@ -138,35 +183,54 @@ fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
   false
 }
 
+fn socket_path(runtime: str, state: str, home: str) -> str {
+  if runtime.starts_with("/") { return "${runtime}/botd/server.sock" }
+  if state.starts_with("/") { return "${state}/botd/run/server.sock" }
+  if home.starts_with("/") { return "${home}/.local/state/botd/run/server.sock" }
+  ""
+}
+
 fn attach(cmd: Command) -> u8 needs {
   std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Random, std.sys.Clock,
   terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
 } {
   let bridge = std.sys.command("botd")
-  if cmd.host.is_empty() || cmd.host == "local" {
+  let local = cmd.host.is_empty() || cmd.host == "local"
+  let direct = local && (std.os.env("PULSE_LOCAL") ?? "") != "bridge"
+  let path = socket_path(std.os.env("XDG_RUNTIME_DIR") ?? "", std.os.env("XDG_STATE_HOME") ?? "", std.os.env("HOME") ?? "")
+  if local {
     bridge.args.push("bridge")
   } else {
-    let path = std.os.env("PULSE_ROUTE") ?? ""
-    if !path.starts_with("/") {
+    let route = std.os.env("PULSE_ROUTE") ?? ""
+    if !route.starts_with("/") {
       std.sys.Stdio.eprintln("Error: set PULSE_ROUTE to the absolute path of botlib-route for named hosts.")
       return 1
     }
-    bridge.program = path
+    bridge.program = route
     bridge.args = ["--host", cmd.host.clone()]
   }
   let opts = std.sys.SpawnOptions.piped()
   opts.stderr = .Null
   let s = selected(cmd)
   for attempt in 0..2 {
-    let child = try { std.sys.spawn_io(bridge, opts)? } catch {
-      std.sys.IoError { .. } => {
-        std.sys.Stdio.eprintln("Error: cannot start bridge. Check PATH or PULSE_ROUTE.")
-        return 1
-      },
-    }
-    defer std.sys.IoChild.abort(move child)
     s.disconnected = false
-    let quit = session(mut s, mut child)
+    let transport = if direct {
+      let .Some(link) = botlib.local.open(path) else {
+        std.sys.Stdio.eprintln("Error: cannot verify local botd socket. Check daemon and access.")
+        return 1
+      }
+      Transport.Socket(move link)
+    } else {
+      let child = try { std.sys.spawn_io(bridge, opts)? } catch {
+        std.sys.IoError { .. } => {
+          std.sys.Stdio.eprintln("Error: cannot start bridge. Check PATH or PULSE_ROUTE.")
+          return 1
+        },
+      }
+      Transport.Bridge(move child)
+    }
+    defer close(move transport)
+    let quit = session(mut s, mut transport)
     s.client.lost()
     if quit && s.client.unknown.is_empty() { return 0 }
     if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
@@ -186,7 +250,7 @@ fn attach(cmd: Command) -> u8 needs {
     if !cmd.host.is_empty() && cmd.host != "local" {
       std.sys.Stdio.eprintln("Error: host unavailable. Check the alias, route and access.")
     } else {
-      std.sys.Stdio.eprintln("Error: bridge disconnected. Check terminal, botd and access.")
+      std.sys.Stdio.eprintln("Error: disconnected. Check terminal, botd and access.")
     }
   }
   1

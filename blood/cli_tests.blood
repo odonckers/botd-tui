@@ -24,3 +24,10 @@ test "a separate session never resolves as a bot" {
   assert parse(["attach", "--thread", "chief"]).mode == Mode.Invalid
   assert parse(["attach", "chief", "--thread", id]).mode == Mode.Invalid
 }
+
+test "local socket follows absolute XDG roots only" {
+  assert socket_path("/runtime", "/state", "/home") == "/runtime/botd/server.sock"
+  assert socket_path("relative", "/state", "/home") == "/state/botd/run/server.sock"
+  assert socket_path("", "relative", "/home") == "/home/.local/state/botd/run/server.sock"
+  assert socket_path("", "", "relative") == ""
+}

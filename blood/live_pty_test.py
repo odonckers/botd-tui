@@ -81,7 +81,11 @@ def exercise(root, env):
         return subprocess.check_output(["botd", *args], cwd=root, env=env,
                                        text=True, timeout=15)
 
-    with terminal(env) as (fd, proc):
+    direct = dict(env, PATH=str(Path(__file__).resolve().parent))
+    with terminal(direct) as (fd, proc):
+        assert b"local / chief" in read(fd, b"Write a message")
+    bridge = dict(env, PULSE_LOCAL="bridge")
+    with terminal(bridge) as (fd, proc):
         assert b"local / chief" in read(fd, b"Write a message")
         os.write(fd, b"unsent")
         read(fd, b"unsent")
@@ -97,7 +101,7 @@ def exercise(root, env):
         time.sleep(0.1)
     else:
         raise AssertionError("No approval request")
-    with terminal(env, "attach", "--thread", thread) as (fd, proc):
+    with terminal(direct, "attach", "--thread", thread) as (fd, proc):
         read(fd, b"Pending")
         for choice, label, response in [(b"1", b"Allow once", b"Approved"),
                                         (b"2", b"Reject once", b"Denied")]:
@@ -121,7 +125,7 @@ def exercise(root, env):
                 os.write(fd, b"\r")
                 frame = read(fd, b"Pending")
                 assert b"accepted" not in frame
-    with terminal(env, "attach", "--thread", thread) as (fd, proc):
+    with terminal(direct, "attach", "--thread", thread) as (fd, proc):
         read(fd, b"Write a message")
         resize(fd, 10, 38)
         proc.send_signal(signal.SIGWINCH)
@@ -141,7 +145,7 @@ def exercise(root, env):
     quit_keys = (None, b"\x11", b"\x03") if sys.platform == "linux" else ()
     for quit_key in quit_keys:
         # Hold the disposable bridge before the send so it cannot acknowledge it.
-        with terminal(env, "attach", "--thread", thread, exit_code=1) as (fd, proc):
+        with terminal(bridge, "attach", "--thread", thread, exit_code=1) as (fd, proc):
             # This client has no local answer or cancellation history.
             frame = read(fd, b"Write a message")
             assert b"Answer  Reject once" in frame and b"Turn  Interrupted" in frame, frame
@@ -164,7 +168,7 @@ def exercise(root, env):
                     except ProcessLookupError:
                         pass
     (root / "ambiguous").touch()
-    with terminal(env, "attach", "--thread", thread) as (fd, proc):
+    with terminal(direct, "attach", "--thread", thread) as (fd, proc):
         read(fd, b"Write a message")
         os.write(fd, b"ambiguous\r")
         read(fd, b"Pending")

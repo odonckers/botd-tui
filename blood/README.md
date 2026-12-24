@@ -15,10 +15,11 @@ blood test --engine vm cli_tests.blood
 blood test --engine native
 blood build -o ./pulse
 python3 -B pty_test.py
+python3 -B socket_test.py
 ./pulse --fixture
 ```
 
-The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/916570d92dc2d81a8f0aff3f402903aba173ee76/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/d0746fd1235eb27685c22ec01bc67c2fba6cf5d2/blood). Terminal and tui receive environment and FFI access. Botlib has FFI access for peer checks and socket I/O. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
 ## Select a conversation
 
@@ -33,7 +34,9 @@ PULSE_ROUTE=/absolute/path/to/botlib-route ./pulse --host nas attach chief
 
 Bare Pulse selects local chief. An omitted bot name selects chief on the selected route. A standalone session has its own thread UUID. Give the full UUID to `attach --thread`. Pulse never substitutes a standing thread for that UUID. Invalid syntax exits 2. Connection, access and terminal errors exit 1. `--fixture` is an explicit offline mode.
 
-Local sessions start `botd bridge`. A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. The loopback test below covers one explicit SSH route.
+Bare Pulse and `--host local` connect to the current user's running botd over Wire v1. Pulse checks the peer UID before sending hello. It uses `$XDG_RUNTIME_DIR/botd/server.sock` when the runtime directory is absolute. Otherwise it uses `$XDG_STATE_HOME/botd/run/server.sock`, defaulting to `$HOME/.local/state/botd/run/server.sock`. A failed socket connection stops the session. Set `PULSE_LOCAL=bridge` explicitly to run the matching `botd bridge` instead.
+
+A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. The loopback test below covers one explicit SSH route.
 
 For a temporary PATH installation alongside BotUI, run
 
@@ -86,7 +89,7 @@ In the Pulse build directory, run `./pulse --host nas attach chief` before provi
 
 History keeps the first visible row in place as messages arrive. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
 
-Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or older messages. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
+Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or messages outside the loaded window. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
 
 At 80 columns tasks move right. Below 34×10 only resize and quit are available. The eye and underline form the terminal mark. On #101316 the #FF6577 small text contrast is 6.55:1 and the #DC1F3A accent is 3.82:1. On white the accent is 4.88:1. Both views start dark and follow terminal background reports. A light report switches to white, #101316 body text and #DC1F3A labels and accents. Monochrome and 16-color views leave the accent to the terminal palette. Use `NO_COLOR=1` for terminal defaults. Review uses reverse video, labels and a separate confirmation. Kitty key-release reporting stays off. See the monochrome request and error snapshot in `workspace_tests.blood`.
 
@@ -115,6 +118,7 @@ blood --version
 blood pkg fetch && blood check
 blood test --engine vm history_tests.blood
 blood test --engine native && blood build -o ./pulse
+TMPDIR=/tmp python3 -B socket_test.py
 ./pulse --fixture
 ```
 
