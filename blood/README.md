@@ -49,12 +49,12 @@ Quit and run `botui` from the existing installation to roll back. No botd config
 
 ## Named loopback route
 
-Build the [trusted route opener](https://github.com/odonckers/botlib/tree/7c519211e6f676128568701c423d9ec19801c026/route) separately. In an empty work directory run
+Build the [trusted route opener](https://github.com/odonckers/botlib/tree/99174913cb9305a217d04cde9deeed28f6dd8d37/route) separately. In an empty work directory run
 
 ```sh
 git clone --no-checkout https://github.com/odonckers/botlib.git route-source
 cd route-source
-git checkout --detach 7c519211e6f676128568701c423d9ec19801c026
+git checkout --detach 99174913cb9305a217d04cde9deeed28f6dd8d37
 cd route
 blood pkg fetch
 blood build botroute.main --dev -o ./botlib-route
