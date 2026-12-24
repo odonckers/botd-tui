@@ -900,7 +900,7 @@ fn perform(effect: Effect, dispatch: &Dispatch) {
                 let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
                 if let Err(reason) = accepted(what, outcome) {
                     let event = match unsent {
-                        Some(_) if unknown => Event::MessageUnconfirmed { starting: false },
+                        Some(_) if unknown => Event::MessageUnconfirmed { starting: None },
                         Some(text) => Event::Unsent {
                             thread,
                             text,
@@ -920,6 +920,7 @@ fn perform(effect: Effect, dispatch: &Dispatch) {
         }
         Effect::Start {
             root,
+            selection,
             title,
             prompt,
         } => {
@@ -928,12 +929,14 @@ fn perform(effect: Effect, dispatch: &Dispatch) {
                 let started = tokio::select! {
                     biased;
                     _ = connection.changed() => Ok(None),
-                    result = start(&client, &root, title, prompt, &projects) => result,
+                    result = start(&client, &root, title, prompt, &projects, selection) => result,
                 };
                 let event = match started {
                     Ok(Some(thread)) => Event::Started { root, thread },
-                    Ok(None) => Event::MessageUnconfirmed { starting: true },
-                    Err(e) => Event::StartFailed(e),
+                    Ok(None) => Event::MessageUnconfirmed {
+                        starting: Some(root),
+                    },
+                    Err(reason) => Event::StartFailed { root, reason },
                 };
                 let _ = events.send(event);
             });
@@ -961,6 +964,7 @@ async fn start(
     title: String,
     prompt: String,
     projects: &[ProjectSummary],
+    selection: Option<String>,
 ) -> Result<Option<ThreadId>, String> {
     // Asked each time: the defaults are live configuration.
     let root = resolve(root)?;
@@ -972,10 +976,20 @@ async fn start(
         }))
         .await
         .map_err(|e| format!("asking the server for its defaults failed: {e}"))?;
-    let profile = server
-        .defaults
-        .profile
-        .ok_or("the server has no profile to run a session on")?;
+    let (profile, model) = if let Some(choice) = selection {
+        if client.role() != botd_client::protocol::Role::Operator {
+            return Err("Changing the model requires an operator".into());
+        }
+        choice
+            .parse::<botd_client::SessionModel>()?
+            .resolve(&server)?
+    } else {
+        let profile = server
+            .defaults
+            .profile
+            .ok_or("the server has no profile to run a session on")?;
+        (profile, server.defaults.model)
+    };
     let project = if let Some(known) = projects.iter().find(|p| Path::new(&p.root) == root) {
         known.id
     } else {
@@ -998,7 +1012,7 @@ async fn start(
             project,
             title,
             profile,
-            model: server.defaults.model,
+            model,
             permission_mode: server.defaults.permission_mode,
             tools: botd_client::domain::Tools::all(),
             origin: botd_client::domain::ThreadOrigin::Session,
