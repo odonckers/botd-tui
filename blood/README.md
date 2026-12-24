@@ -84,7 +84,7 @@ In the Pulse build directory, run `./pulse --host nas attach chief` before provi
 | Ctrl-K | Interrupt a running or starting turn, otherwise cancel a queued turn |
 | Ctrl-Q or Ctrl-C | Restore the terminal and exit |
 
-History keeps the first visible row in place as messages arrive. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
+History keeps the first visible row in place as messages arrive. Only Esc exits history. Page Down at the latest row, resize and refreshed snapshots leave the composer locked. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
 
 Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or older messages. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
 
@@ -127,6 +127,10 @@ TMPDIR=/tmp PATH="$tools/bin:$(brew --prefix postgresql@17)/bin:$PATH" python3 -
 ```
 
 The Mac run omits the Linux pidfd fault injections. Check the terminal result and retain any failure logs. The automated test uses a private home and a synthetic peer.
+
+### Daemon capabilities
+
+Bare Pulse requires an operator hello, `subscribe_management` and a thread subscription. The selected endpoint must support these operations. An `unknown_method` reply means a requested operation is missing. Check the build on that route. The version number alone does not identify supported methods.
 
 ## Live Linux test
 

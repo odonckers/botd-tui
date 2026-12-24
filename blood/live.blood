@@ -10,6 +10,7 @@ struct Live {
   bound: str = "",
   disconnected: bool = false,
   active: bool = true,
+  browsing: bool = false,
   history: Anchor = Anchor {},
   review: bool = false,
   choice: u64 = 0,
@@ -63,7 +64,7 @@ fn interactive(s: Live) -> bool {
 }
 
 fn writable(s: Live) -> bool {
-  interactive(s) && s.history.id.is_empty() && s.client.host.role == "operator"
+  interactive(s) && !s.browsing && s.client.host.role == "operator"
     && s.client.inflight.is_empty() && s.client.unknown.is_empty()
 }
 
@@ -249,10 +250,11 @@ fn page_start(s: Live, tail: u64) -> u64 {
 // Hold the first visible item steady while new messages arrive.
 fn browse(mut s: Live, code: u32, mods: u8) -> bool {
   if s.review || mods != 0 || (code != terminal.KEY_PAGE_UP && code != terminal.KEY_PAGE_DOWN && code != terminal.KEY_ESCAPE) {
-    return !s.history.id.is_empty()
+    return s.browsing
   }
   if code == terminal.KEY_ESCAPE {
-    let browsing = !s.history.id.is_empty()
+    let browsing = s.browsing
+    s.browsing = false
     s.history = Anchor {}
     return browsing
   }
@@ -261,14 +263,17 @@ fn browse(mut s: Live, code: u32, mods: u8) -> bool {
   let tail = if count > limit { count - limit } else { 0u64 }
   let start = page_start(s, tail)
   let next = page_step(start, limit, code == terminal.KEY_PAGE_DOWN)
-  s.history = if next < tail { anchor(s.client, next) } else { Anchor {} }
+  if next < tail { s.browsing = true }
+  if s.browsing && count > 0 {
+    s.history = anchor(s.client, if next < tail { next } else { tail })
+  }
   true
 }
 
 fn thread(mut s: Live, mut v: tui.View<Intent>) {
   let width = v.width()
   let height = v.height()
-  if s.epoch != s.client.epoch { s.history = Anchor {} }
+  // Epochs invalidate actions even for ordinary transcript events. Only Esc exits history.
   if width != s.width || height != s.height || s.epoch != s.client.epoch {
     s.choice = 0
     s.review = false
@@ -338,7 +343,6 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     let limit = height.to_u64() - 9
     let tail = if count > limit { count - limit } else { 0u64 }
     let start = page_start(s, tail)
-    if start == tail { s.history = Anchor {} }
     let end = if start < tail { start + limit } else { count }
     v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
       v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
@@ -356,8 +360,9 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
       v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
     }
     v.text(status(s), .{ foreground: ink })
-    if !s.history.id.is_empty() {
-      v.text("History  ${start + 1}-${end} of ${count}", .{ bold: true })
+    if s.browsing {
+      if count == 0 { v.text("History  Empty") }
+      else { v.text("History  ${start + 1}-${end} of ${count}", .{ bold: true }) }
       v.text("PgUp/PgDn   Esc live   ^Q quit")
       return
     }

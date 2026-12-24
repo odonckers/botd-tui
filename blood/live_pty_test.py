@@ -131,6 +131,7 @@ def exercise(root, env):
         os.write(fd, b"\x1b[5~")
         read(fd, b"History")
         os.write(fd, b"\r\x1b[200~forbidden\x1b[201~\x1b[6~")
+        os.write(fd, b"\x1b")
         frame = read(fd, b"draft")
         assert b"forbidden" not in frame
         os.write(fd, b"\x1b[5~")
