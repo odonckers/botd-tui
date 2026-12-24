@@ -34,6 +34,15 @@ fn clean(c: char) -> char {
     }
 }
 
+pub(super) fn received(model: &mut Model, key: OutputRequest, result: OutputBody) {
+    if let Some(Overlay::Output { request, body, .. }) = &mut model.overlay
+        && *request == key
+        && *body == crate::OutputBody::Loading
+    {
+        *body = result;
+    }
+}
+
 impl OutputBody {
     /// Accept command text and tool text blocks only.
     pub fn received(reply: Result<Option<ItemResult>, CommandError>) -> Self {

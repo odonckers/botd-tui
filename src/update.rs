@@ -38,6 +38,7 @@ pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
     }
     let mut contexts = match &model.overlay {
         Some(Overlay::Picker(_)) => vec![Context::Picker],
+        Some(Overlay::Approval { .. }) => vec![Context::Approval, Context::Review],
         Some(Overlay::Review { .. }) => vec![Context::Review],
         Some(Overlay::Help { .. }) => vec![Context::Help],
         Some(Overlay::Task { .. }) => vec![Context::Task],
@@ -93,27 +94,27 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
     let contacts = prepare_input(model, data, &event);
     let effects = match event {
         Event::Output(key, result) => {
-            if let Some(Overlay::Output { request, body, .. }) = &mut model.overlay
-                && *request == key
-                && *body == crate::OutputBody::Loading
-            {
-                *body = result;
-            }
+            crate::output::received(model, key, result);
             Vec::new()
         }
         Event::Resize(width, height) => {
+            crate::approval::resize(model, (width, height));
             model.size = (width, height);
             Vec::new()
         }
         Event::Started { root, thread } => {
-            model.pending_starts.remove(&root);
-            if matches!(&model.screen, Screen::Draft { root: r } if *r == root) {
-                model.drafts.remove(&DraftKey::New(root));
-                model.screen = Screen::Thread(thread);
-                model.focus = Focus::Composer(Mode::Insert);
-                model.scroll = 0;
-            }
+            started(model, &root, thread);
             Vec::new()
+        }
+        Event::DecisionFailed {
+            thread,
+            decision,
+            unknown,
+            reason,
+        } => {
+            failed(model.decisions.entry((thread, decision)), unknown);
+            model.notice = Some(reason);
+            vec![]
         }
         Event::AnswerFailed {
             thread,
@@ -121,16 +122,20 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             unknown,
             reason,
         } => {
-            answer_failed(model, thread, request, unknown);
+            failed(model.submissions.entry((thread, request)), unknown);
             model.notice = Some(reason);
             vec![]
         }
         Event::ContactLost {
+            decision,
             request,
             thread,
             reason,
             text,
         } => {
+            if let Some(decision) = decision {
+                model.decisions.remove(&(thread, decision));
+            }
             contact_lost(model, data, thread, request, text);
             model.notice = Some(reason);
             vec![]
@@ -201,6 +206,16 @@ fn prepare_input(model: &mut Model, data: &Data, event: &Event) -> bool {
     contacts
 }
 
+fn started(model: &mut Model, root: &str, thread: ThreadId) {
+    model.pending_starts.remove(root);
+    if matches!(&model.screen, Screen::Draft { root: r } if r == root) {
+        model.drafts.remove(&DraftKey::New(root.into()));
+        model.screen = Screen::Thread(thread);
+        model.focus = Focus::Composer(Mode::Insert);
+        model.scroll = 0;
+    }
+}
+
 fn restore_start(model: &mut Model, root: &str) {
     if let Some(draft) = model.pending_starts.remove(root) {
         model.drafts.insert(DraftKey::New(root.into()), draft);
@@ -217,8 +232,8 @@ fn unconfirmed(model: &mut Model, first: Option<String>) {
     model.notice = Some("Send unconfirmed · check history before retrying".into());
 }
 
-fn answer_failed(model: &mut Model, thread: ThreadId, request: RequestId, unknown: bool) {
-    if let Entry::Occupied(mut pending) = model.submissions.entry((thread, request)) {
+fn failed<K>(entry: Entry<'_, K, Submission>, unknown: bool) {
+    if let Entry::Occupied(mut pending) = entry {
         if unknown {
             pending.insert(Submission::Unknown);
         } else {
@@ -298,6 +313,7 @@ fn settle(model: &mut Model, data: &Data) {
     {
         model.overlay = None;
     }
+    crate::approval::settle(model, data);
     see_request(model, data);
     crate::commands::refresh(model, data);
     if matches!(model.focus, Focus::Composer(_)) && model.draft_key().is_none() {
@@ -418,6 +434,9 @@ fn key_event(model: &mut Model, key: KeyEvent, data: &Data) -> Vec<Effect> {
         };
         match action::lookup(context, key, pending) {
             Match::Action(action) => {
+                if key.kind == KeyEventKind::Repeat && context == Context::Approval {
+                    return vec![];
+                }
                 if key.kind == KeyEventKind::Repeat
                     && matches!(action, Action::Answer(_))
                     && let Some(request) = open_request(model, data)
@@ -662,6 +681,9 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
         Action::OpenPicker | Action::Palette | Action::Contacts | Action::SessionModel => {
             show_picker(model, action, data);
         }
+        Action::Approve | Action::Deny | Action::ConfirmDecision => {
+            return crate::approval::act(model, data, action);
+        }
         Action::Review => review_request(model, data),
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
@@ -849,7 +871,11 @@ fn movement(
             }
         }
         Context::Review => {
-            if let Some(request) = crate::review::current(model, data) {
+            if let Some(max) = crate::approval::limit(model, data, layout.overlay_rows)
+                && let Some(Overlay::Approval { scroll, .. }) = &mut model.overlay
+            {
+                *scroll = step((*scroll).min(max), max + 1);
+            } else if let Some(request) = crate::review::current(model, data) {
                 let len = crate::review::lines(request, layout.overlay_rows.width).len();
                 let max = len.saturating_sub(usize::from(layout.overlay_rows.height));
                 if let Some(Overlay::Review { scroll, .. }) = &mut model.overlay {
@@ -1139,6 +1165,11 @@ fn choose(model: &mut Model, context: Context, data: &Data) {
             if let Some(&queued) = queue.get(model.side_selected) {
                 open(model, Pick::Thread(queued.thread()));
                 if let Queued::Agent(d) = queued
+                    && matches!(d.kind, DecisionKind::Approval { .. })
+                {
+                    crate::approval::open(model, data, d);
+                }
+                if let Queued::Agent(d) = queued
                     && d.kind == DecisionKind::Question
                 {
                     model.answering = Some(d.decision);
@@ -1393,7 +1424,7 @@ fn scroll(model: &mut Model, data: &Data, layout: &view::Layout, up: bool) {
         Some(Overlay::Task { .. }) => {
             movement(model, Context::Task, action, 1, data, layout);
         }
-        Some(Overlay::Review { .. }) => {
+        Some(Overlay::Review { .. } | Overlay::Approval { .. }) => {
             movement(model, Context::Review, action, WHEEL.into(), data, layout);
         }
         Some(Overlay::Output { .. }) => {

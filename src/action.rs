@@ -21,6 +21,7 @@ pub enum Context {
     /// The transcript while it shows an open request.
     Request,
     Review,
+    Approval,
     Transcript,
     ComposerInsert,
     ComposerNormal,
@@ -41,13 +42,14 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order the key help lists them.
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Global,
         Self::Always,
         Self::Panes,
         Self::Transcript,
         Self::Request,
         Self::Review,
+        Self::Approval,
         Self::ComposerInsert,
         Self::ComposerNormal,
         Self::Motion,
@@ -68,6 +70,7 @@ impl Context {
             Self::Panes => "After ^x, the pane prefix",
             Self::Request => "A request waiting",
             Self::Review => "Request review",
+            Self::Approval => "Bot approval",
             Self::Transcript => "Conversation",
             Self::ComposerInsert => "Composer, insert mode",
             Self::ComposerNormal => "Composer, normal mode",
@@ -91,6 +94,7 @@ impl Context {
             Self::Panes => "panes",
             Self::Request => "request",
             Self::Review => "review",
+            Self::Approval => "approval",
             Self::Transcript => "transcript",
             Self::ComposerInsert => "composer_insert",
             Self::ComposerNormal => "composer_normal",
@@ -171,6 +175,9 @@ pub enum Action {
     Interrupt,
     /// Picks option `n`, counted from 0, of the open request.
     Answer(usize),
+    Approve,
+    Deny,
+    ConfirmDecision,
     Review,
     Down,
     Up,
@@ -352,6 +359,9 @@ pub const ACTIONS: &[Spec] = &[
 
     // The request context comes first so its keys win over the transcript's.
     spec(C::Request, A::Review, "review", Any(&[ch('v')]), Some("review"), "Read the full request from the first line."),
+    spec(C::Approval, A::Approve, "approve", Any(&[ch('a')]), Some("approve"), "Select approval. Confirm separately."),
+    spec(C::Approval, A::Deny, "deny", Any(&[ch('d')]), Some("deny"), "Select denial. Confirm separately."),
+    spec(C::Approval, A::ConfirmDecision, "confirm", Any(&[code(KeyCode::Enter)]), Some("confirm"), "Send the selected decision."),
     spec(C::Review, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), Some("down"), "Scroll down."),
     spec(C::Review, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), Some("up"), "Scroll up."),
     spec(C::Review, A::Top, "top", Twice('g'), None, "Go to the top."),

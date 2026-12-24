@@ -20,7 +20,7 @@ pub fn current<'a>(model: &Model, data: &Data<'a>) -> Option<&'a Request> {
 }
 
 // Keep spaces at soft wraps. Dropping one can change a command or a line of code.
-fn append(rows: &mut Vec<String>, text: &str, width: usize) {
+pub(super) fn append(rows: &mut Vec<String>, text: &str, width: usize) {
     let mut row = String::new();
     let mut used = 0;
     for c in text.chars() {

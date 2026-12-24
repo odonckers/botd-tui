@@ -14,16 +14,50 @@ struct Prompt {
     decision: Option<DecisionId>,
     focus: Focus,
     covered: bool,
+    approval: Option<ApprovalFrame>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ApprovalFrame {
+    fingerprint: [u8; 32],
+    choice: Option<bool>,
+    size: (u16, u16),
+    pending: bool,
 }
 
 impl Prompt {
     fn displayed(model: &Model, data: &Data) -> Option<Self> {
+        // A queued Enter or tap must not confirm a choice the terminal
+        // hasn't displayed yet. The shell can arrive before the thread.
+        if let Some(crate::Overlay::Approval {
+            thread,
+            decision,
+            fingerprint,
+            choice,
+            ..
+        }) = model.overlay
+        {
+            return Some(Self {
+                thread,
+                request: None,
+                decision: Some(decision),
+                focus: model.focus,
+                covered: model.panes,
+                approval: Some(ApprovalFrame {
+                    fingerprint,
+                    choice,
+                    size: model.size,
+                    pending: model.decisions.contains_key(&(thread, decision)),
+                }),
+            });
+        }
         let thread = data.mirror(model)?.stream.thread()?;
         let request = crate::transcript::open_request(thread).map(botd_client::domain::Request::id);
         (request.is_some() || model.answering.is_some()).then_some(Self {
             thread: thread.id(),
             request,
             decision: model.answering,
+            approval: None,
             focus: model.focus,
             covered: model.overlay.is_some() || model.slash.is_some() || model.panes,
         })
@@ -118,6 +152,48 @@ mod tests {
     use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent};
 
     #[tokio::test]
+    async fn queued_enter_cannot_confirm_a_selection_before_it_was_drawn() {
+        let (_status, receiver) = watch::channel(Status::Connecting);
+        let model = Model::new(String::new(), (40, 24));
+        let approval = ApprovalFrame {
+            fingerprint: [7; 32],
+            choice: None,
+            size: model.size,
+            pending: false,
+        };
+        let prompt = Prompt {
+            thread: ThreadId::from_u128(1),
+            request: None,
+            decision: Some(DecisionId::from_u128(2)),
+            focus: Focus::Transcript,
+            covered: false,
+            approval: Some(approval),
+        };
+        let original = Frame {
+            prompt: Some(prompt),
+            status: receiver,
+        };
+        let (displayed, _) = watch::channel(original.clone());
+        let (send, queued) = mpsc::unbounded_channel();
+        let mut input = Input { displayed, queued };
+        let enter = Event::Key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        send.send((original, enter.clone())).unwrap();
+        input.displayed.send_modify(|f| {
+            f.prompt = Some(Prompt {
+                approval: Some(ApprovalFrame {
+                    choice: Some(true),
+                    ..approval
+                }),
+                ..prompt
+            });
+        });
+        assert!(matches!(input.next(&model).await, Some(Event::Failed(_))));
+        send.send((input.displayed.borrow().clone(), enter))
+            .unwrap();
+        assert!(matches!(input.next(&model).await, Some(Event::Key(_))));
+    }
+
+    #[tokio::test]
     async fn queued_keys_and_taps_cannot_answer_another_prompt_or_generation() {
         let (status, receiver) = watch::channel(Status::Connecting);
         let mut model = Model::new(String::new(), (80, 24));
@@ -125,6 +201,7 @@ mod tests {
             thread: ThreadId::from_u128(1),
             request: Some(RequestId::from_u128(2)),
             decision: None,
+            approval: None,
             focus: Focus::Transcript,
             covered: false,
         };

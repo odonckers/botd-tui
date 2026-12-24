@@ -91,6 +91,10 @@ On direct Kitty terminals, supported contacts show a small icon beside their add
 
 With the conversation focused and a request open, press `v` or tap **review** to read the request from the beginning. Use `j`, `k`, the arrow keys or the mouse wheel to scroll. Use `gg` for the first row and `G` for the end. The title shows your position. Number keys cannot answer while you review. Press Escape, `q` or `v` to return and choose an answer. The view closes when the request ends or the connection loses its live data.
 
+A bot can also ask for approval before taking a step. Focus **Tasks** with <kbd>Ctrl+X</kbd> then <kbd>l</kbd>. Select the pending approval with Enter or tap its row. Read the tool name and scroll through the full question. Press <kbd>a</kbd> to select approval or <kbd>d</kbd> to select denial. Check the choice at the bottom of the review, then press Enter or tap **confirm**. Esc closes the review without sending. Observers can read only.
+
+A changed request or connection closes the review. Resizing clears the selection. If the result is unconfirmed, check the history before taking further action. The client keeps that decision locked while it remains open. The daemon enforces its own authorization rules.
+
 ## Tool output
 
 With the conversation focused, press `Ctrl+O` or tap **output** to expand the available command and tool text. Use `j` and `k` to scroll. Press `Ctrl+O` again or tap **fold** to return to two-row previews. Commands show the end of the log and other tools show the beginning. “Output omitted” means the server left the body out of the current view. Expanding the conversation does not fetch it.
