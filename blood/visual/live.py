@@ -36,13 +36,29 @@ def exercise(root, env):
             screen.find("Request  Inspect fixture")
             screen.find("ID  allow_once")
             screen.find("Enter confirms   Esc back")
-            update(screen, fd, b"\x1b[O", b"reject_once")
+            update(screen, fd, b"\x1b[O", b"Inactive")
+            screen.find("Inactive")
             assert "Confirm" not in screen.text()
+            assert not any(c.reverse for row in screen.rows for c in row)
             update(screen, fd, b"\x1b[I\r2", b"confirms")
+            assert "Inactive" not in screen.text()
             screen.find("Confirm  Reject once")
             screen.find("ID  reject_once")
         assert "Inspect fixture" in daemon("decide")
         print("PASS live", size, mode, "both labels, IDs and pending after refocus")
+
+    # The existing synthetic peer offers ambiguous labels in this mode.
+    (root / "ambiguous").touch()
+    thread = daemon("new", "--project", str(root), "--model", "fixture/default", "probe").strip()
+    with terminal((34, 10), "mono", "attach", "--thread", thread, daemon=env) as fd:
+        screen = Screen(34, 10)
+        update(screen, fd, b"", b"Review in botui")
+        update(screen, fd, b"\t", b"Read only")
+        update(screen, fd, b"\x1b[O", b"Inactive")
+        screen.find("Read only   Cannot show choices")
+        screen.find("Inactive   ^Q quit")
+        assert not any(c.reverse for row in screen.rows for c in row)
+    print("PASS live read-only focus loss")
 
 
 if __name__ == "__main__":

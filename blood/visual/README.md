@@ -25,7 +25,7 @@ Open the local HTML to compare the same actions across palettes. Omit `--html` f
 | 33×9 | Resize instruction, no actionable request |
 | Missing named route at 96×24 | Explicit `Error: set PULSE_ROUTE` on the PTY and exit 1 |
 
-**Known issue at 97126d8.** Focus loss leaves the action row highlighted without an inactive label. The verifier reports this separately. The narrow transcript may ellipsize. The request and confirmation must stay complete. The fixture consumes actions locally.
+At 97126d8 focus loss left the fixture action row highlighted. Both fixture and live approval review now require an explicit `Inactive` label and no reverse highlight while unfocused. Refocusing must remove that label and leave the old selection disarmed. The narrow transcript may ellipsize. The request and confirmation must stay complete. The fixture consumes actions locally.
 
 The dark and light checks read RGB from the mark and request cells. Light mode responds to a white OSC 11 background report. WCAG relative luminance gives these contrast ratios.
 
@@ -45,7 +45,7 @@ Follow [Live Linux test](../README.md#live-linux-test) for the isolated tool dir
 PATH="$tools/bin:$(pg_config --bindir):$PATH" python3 -B visual/live.py
 ```
 
-The driver reuses the disposable daemon and synthetic ACP setup in `live_pty_test.py`. It checks both option labels, their complete IDs, confirmation and focus loss in two PTYs, then checks the request remains pending via `botd decide`. Native tests in `live_tests.blood` cover oversized and ambiguous choices. Run the original live test separately for actual answers and cancellation. Heme, remote authentication and Rex still need independent qualification. Keep the existing Rust rollback until a Blood bridge qualifies for identity, credentials, TLS, reconnect and cleanup.
+The driver reuses the disposable daemon and synthetic ACP setup in `live_pty_test.py`. It checks both option labels, their complete IDs, confirmation and focus loss in two PTYs, then checks the request remains pending via `botd decide`. It also checks that an ambiguous request keeps its read-only warning alongside the inactive label. Native tests in `live_tests.blood` cover oversized and ambiguous choices. Run the original live test separately for actual answers and cancellation. Heme, remote authentication and Rex still need independent qualification. Keep the existing Rust rollback until a Blood bridge qualifies for identity, credentials, TLS, reconnect and cleanup.
 
 ## Public 16 px reference
 

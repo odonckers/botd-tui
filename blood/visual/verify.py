@@ -112,14 +112,15 @@ def exercise(size, mode, panels):
         assert not screen.visible and all(c.reverse for c in selection)
         palette(screen, mode)
         panels.append(panel(title + " · Approval selected", screen))
-        update(screen, fd, b"\x1b[O", b"deny")
+        update(screen, fd, b"\x1b[O", b"Inactive")
         assert "confirms" not in screen.text()
         screen.find("Request  Allow file access?")
-        if any(c.reverse for row in screen.rows for c in row):
-            print("ISSUE", title, "reverse highlight remains after focus loss")
+        screen.find("Inactive")
+        assert not any(c.reverse for row in screen.rows for c in row)
         panels.append(panel(title + " · Focus lost", screen))
         # Neither unfocused input nor Enter after refocus may commit the old choice.
         update(screen, fd, b"a\r\x1b[I\rd", b"confirms")
+        assert "Inactive" not in screen.text()
         assert all(c.reverse for c in screen.find("Deny? Enter confirms"))
         update(screen, fd, b"\r", b"denied")
         screen.find("Request  Reviewed")

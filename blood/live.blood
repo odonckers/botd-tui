@@ -196,7 +196,7 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
       if !reviewable(request, width) {
         v.text("Read only   Cannot show choices", .{ bold: true })
         v.text("Check options with the operator")
-        v.text("Esc back   ^Q quit")
+        v.text(if s.active { "Esc back   ^Q quit" } else { "Inactive   ^Q quit" })
       } else if s.choice > 0 && s.choice <= request.options.len() {
         let option = request.options[s.choice - 1]
         v.text("Confirm  ${option.label}", .{ reverse: true, bold: true })
@@ -206,13 +206,13 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
         s.displayed_id = option.id.clone()
         s.displayed_label = option.label.clone()
       } else {
-        v.text("Pending   Choose an option")
+        v.text(if s.active { "Pending   Choose an option" } else { "Pending   Inactive" })
         for i in 0..request.options.len() {
           let option = request.options[i]
           v.text("${i + 1}  ${option.label}", .{ bold: true })
           v.text("ID  ${option.id}")
         }
-        v.text("Esc back   ^Q quit")
+        v.text(if s.active { "Esc back   ^Q quit" } else { "^Q quit" })
       }
     }
     return

@@ -125,8 +125,8 @@ fn draw(mut s: Workspace, mut v: tui.View<Intent>) {
           .Deny => "Deny? Enter confirms",
           _ => "A approve   D deny",
         }
-        v.text(label, .{ reverse: true, bold: true })
-        v.text("Esc back   Ctrl-Q quit")
+        v.text(if s.active { label } else { "Inactive" }, .{ reverse: s.active, bold: true })
+        v.text(if s.active { "Esc back   Ctrl-Q quit" } else { "Ctrl-Q quit" })
       } else {
         tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ foreground: normal, background: paper, placeholder_color: normal })
         if s.answered {
