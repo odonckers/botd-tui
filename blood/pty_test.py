@@ -67,20 +67,21 @@ def exercise(env, choice, expected, quit_key):
         os.close(master)
 
 
-with tempfile.TemporaryDirectory() as home:
-    env = dict(HOME=home, PATH=str(Path(__file__).resolve().parent),
-               TERM="xterm-256color", COLORTERM="truecolor")
-    for args, code, label in [
-        (["--help"], 0, b"Usage"),
-        (["--fixture"], 1, b"terminal"),
-        ([], 1, b"Error"),
-        (["--host", "nas", "attach", "chief"], 1, b"Error"),
-        (["attach", "--thread", "01941234-0abc-7000-8000-111111111111"], 1, b"Error"),
-        (["attach", "--thread", "chief"], 2, b"Usage"),
-        (["--host"], 2, b"Usage"),
-    ]:
-        result = subprocess.run(["pulse", *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=4)
-        assert result.returncode == code and label in result.stderr, result
-    exercise(env, b"a", b"approved", b"\x11")
-    exercise(dict(env, NO_COLOR="1"), b"d", b"denied", b"\x03")
-    print("Pulse CLI and native PTY preview passed")
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(HOME=home, PATH=str(Path(__file__).resolve().parent),
+                   TERM="xterm-256color", COLORTERM="truecolor")
+        for args, code, label in [
+            (["--help"], 0, b"Usage"),
+            (["--fixture"], 1, b"terminal"),
+            ([], 1, b"Error"),
+            (["--host", "nas", "attach", "chief"], 1, b"Error"),
+            (["attach", "--thread", "01941234-0abc-7000-8000-111111111111"], 1, b"Error"),
+            (["attach", "--thread", "chief"], 2, b"Usage"),
+            (["--host"], 2, b"Usage"),
+        ]:
+            result = subprocess.run(["pulse", *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=4)
+            assert result.returncode == code and label in result.stderr, result
+        exercise(env, b"a", b"approved", b"\x11")
+        exercise(dict(env, NO_COLOR="1"), b"d", b"denied", b"\x03")
+        print("Pulse CLI and native PTY preview passed")

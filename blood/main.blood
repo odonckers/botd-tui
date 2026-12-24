@@ -61,7 +61,7 @@ fn launch() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal
   if status == 0 { 0 } else { 1 }
 }
 
-/// Launch the explicit offline preview or diagnose unavailable live attachment.
+/// Start a live thread, or the offline preview when explicitly requested.
 pub fn main() -> u8 {
   provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let cmd = parse(std.os.args())
@@ -74,11 +74,7 @@ pub fn main() -> u8 {
       },
       .Help => { std.sys.Stdio.eprintln(usage); 0 },
       .Invalid => { std.sys.Stdio.eprintln(usage); 2 },
-      .Live => {
-        if !cmd.thread.is_empty() { return attach(cmd) }
-        std.sys.Stdio.eprintln("Error: live client unavailable. Use botui with the same arguments.")
-        1
-      },
+      .Live => attach(cmd),
     }
   }
 }

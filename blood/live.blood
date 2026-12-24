@@ -4,9 +4,15 @@ struct Live {
   client: botlib.client.Client,
   editor: tui.TextInputState,
   epoch: u64 = 0,
+  server: str = "",
+  log_id: str = "",
+  role: str = "",
+  bound: str = "",
+  disconnected: bool = false,
   active: bool = true,
   review: bool = false,
   choice: u64 = 0,
+  displayed: u64 = 0,
   width: u16 = 0,
   height: u16 = 0,
   notice: str = "",
@@ -18,8 +24,39 @@ fn live(id: str) -> Live {
   Live { client: botlib.client.open(id), editor: tui.TextInputState.single_line() }
 }
 
+fn selected(cmd: Command) -> Live {
+  if !cmd.thread.is_empty() { return live(cmd.thread) }
+  let host = if cmd.host.is_empty() { "local" } else { cmd.host.clone() }
+  let bot = if cmd.bot.is_empty() { "chief" } else { cmd.bot.clone() }
+  Live { client: botlib.client.resolve(host, bot), editor: tui.TextInputState.single_line() }
+}
+
+fn same_identity(mut s: Live) -> bool {
+  if !s.client.live { return true }
+  if s.bound.is_empty() {
+    s.server = s.client.host.server.clone()
+    s.log_id = s.client.host.log_id.clone()
+    s.role = s.client.host.role.clone()
+    s.bound = s.client.thread.clone()
+  }
+  !s.log_id.is_empty() && s.server == s.client.host.server && s.log_id == s.client.host.log_id
+    && s.role == s.client.host.role && s.bound == s.client.thread
+}
+
+fn diagnostic(code: str) -> str {
+  match code {
+    "unresolved" => "Bot not found on this host",
+    "ambiguous" => "Ambiguous bot name",
+    "forbidden" | "revoked" | "unauthenticated" => "Access denied or revoked",
+    "identity_changed" => "Server, role or thread changed. Reopen Pulse.",
+    "malformed" => "Invalid bridge response",
+    "request_not_open" => "Request is no longer open",
+    _ => clean(code),
+  }
+}
+
 fn writable(s: Live) -> bool {
-  s.active && s.client.live && s.client.epoch == s.epoch && s.client.host.role == "operator"
+  s.active && s.client.live && s.client.exists && s.client.epoch == s.epoch && s.client.host.role == "operator"
     && s.client.inflight.is_empty() && s.client.unknown.is_empty() && s.width >= 34 && s.height >= 10
 }
 
@@ -62,14 +99,23 @@ fn line(c: botlib.client.Client, item: botlib.client.Item, mut v: tui.View<Inten
     let body = std.text.from_utf8_lossy(text[0..text.len() - 9])
     v.text("Assistant  ${body}  ·  Cancelled", .{ width: .Fill, cut: .Left })
   } else if text.is_empty() {
-    v.text("${label}  ${clean(item.status)}")
+    let outcome = match item.status {
+      "denied" => "Denied",
+      "failed" => "Failed",
+      "cancelled" => "Cancelled",
+      "interrupted" => "Interrupted",
+      _ => clean(item.status),
+    }
+    if label == "Update" { v.text("Item status  ${outcome}") }
+    else { v.text("${label}  ${outcome}") }
   } else {
     v.text("${label}  ${text}", .{ width: .Fill, cut: .Left })
   }
 }
 
 fn status(s: Live) -> str {
-  if !s.client.error.is_empty() { return "Error: ${clean(s.client.error)}" }
+  if !s.client.unknown.is_empty() { return "Error: outcome unknown. Check history." }
+  if !s.client.error.is_empty() { return "Error: ${diagnostic(s.client.error)}" }
   if !s.client.inflight.is_empty() { return "Awaiting botd" }
   if !s.client.pending.is_empty() {
     if !reviewable(s.client.pending[0], s.width) { return "Pending   Review in botui" }
@@ -89,6 +135,10 @@ fn activity(c: botlib.client.Client, mut v: tui.View<Intent>) {
   for t in c.turns {
     if t.id == id { v.text("Task  ${clean(t.phase)}", .{ bold: true }) }
   }
+  if !c.tasks.is_empty() {
+    let task = c.tasks[c.tasks.len() - 1]
+    v.text("${clean(task.phase)}  ${clean(task.title)}", .{ bold: true })
+  }
   let i = c.items.len()
   while i > 0 {
     i -= 1
@@ -107,6 +157,7 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     s.choice = 0
     s.review = false
   }
+  s.displayed = s.choice
   s.width = width
   s.height = height
   s.epoch = s.client.epoch
@@ -115,17 +166,27 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     return
   }
   if !s.client.live {
-    v.text("Pulse  Connecting   ^Q quit")
+    if s.bound.is_empty() { v.text("Pulse  Connecting   ^Q quit") }
+    else { v.text("Pulse  Reconnecting   ^Q quit") }
+    return
+  }
+  if !s.client.exists {
+    v.text("Waiting for thread   ^Q quit")
     return
   }
   let wide = width >= 80
+  let target = match s.client.target {
+    .Some(t) => "${clean(t.route)} / ${clean(t.name)}",
+    .None => "${clean(s.client.host.server)} / ${s.client.thread}",
+  }
   let ink = tui.Color.hex(0xFF6577)
   let paper = tui.Color.hex(0x101316)
+  let normal = tui.Color.hex(0xF2F1EB)
   v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
     v.rich(.{ width: .Fill }) { mut v =>
       v.span("[|", .{ bold: true })
       v.span("_", .{ foreground: tui.Color.hex(0xDC1F3A), bold: true })
-      v.span(" Pulse / ${clean(s.client.host.server)} / ${s.client.thread}", .{ foreground: ink, bold: true })
+      v.span(" Pulse / ${target}", .{ foreground: ink, bold: true })
     }
     v.text(clean(s.client.title), .{ bold: true })
     v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
@@ -157,8 +218,9 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
       }
       v.text("Enter confirms   Esc back")
     } else {
-      tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper })
-      v.text("Enter send Tab review ^K stop ^Q quit")
+      tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper, foreground: normal, placeholder_color: normal })
+      if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
+      else { v.text("Enter send Tab review ^K stop ^Q quit") }
     }
   }
 }

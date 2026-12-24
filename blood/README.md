@@ -1,24 +1,10 @@
 # Pulse terminal preview
 
-Attach to one exact thread on a disposable daemon, or run the offline keyboard fixture. Keep BotUI installed for rollback.
+Pulse opens one botd conversation. Use a disposable daemon and synthetic requests during qualification. Keep BotUI installed for rollback.
 
-## Exact-thread integration
+## Build
 
-Use a running test daemon and put its matching `botd` binary on PATH. Local sessions use `botd bridge`. Named hosts require `PULSE_ROUTE` set to the absolute path of the separate botlib-route executable. Pulse passes the alias as a separate `--host` argument. There is no fallback to local. Select a full thread UUID from the daemon. A standalone session has its own thread, independent of a bot's standing conversation.
-
-```sh
-cd blood
-./pulse attach --thread "$THREAD_ID"
-./pulse --host nas attach --thread "$THREAD_ID"
-```
-
-Enter submits a draft. Tab opens the first request. Only short requests with one or two distinct, fully visible labels are actionable. Use 1 or 2 for the displayed option, verify the label and press Enter. Esc backs out. Ctrl-K targets a running or starting turn first, then a queued turn. Ctrl-Q exits. Use BotUI for more than two options, full request details or older transcript entries. Only use synthetic requests for this trial.
-
-The shared client in `botlib` at `bc3f6a3a7742bed471f06b318f8313fe0a297f78` owns framing, snapshots, gaps, command outcomes and option IDs. Pulse holds an in-memory draft and selection, checks the displayed epoch, generates UUIDv7 identifiers and writes client output to bridge stdin. It keeps stderr out of the binary stream. A failed connection exits. Check authoritative history before retrying an uncertain command. Reopen with the same arguments for a new snapshot.
-
-## Build and check
-
-From the repository root with Blood 0.0.22, Clang 19 and Python 3 on Linux, run
+With Blood 0.0.22, Clang 19 and Python 3 on Linux, run from the repository root
 
 ```sh
 cd blood
@@ -28,39 +14,76 @@ blood check
 blood test --engine vm cli_tests.blood
 blood test --engine native
 blood build -o ./pulse
-python3 pty_test.py
+python3 -B pty_test.py
 ./pulse --fixture
 ```
 
-The manifest selects the compiler and the lock pins botlib and six first-party Blood packages. Only the terminal and TUI receive environment and FFI access. The VM runs the CLI cases. A full `blood test --engine vm` refuses the terminal cases because they need native host effects. The PTY script resolves the built binary on a private PATH with a temporary home. It checks truecolor and monochrome, changes 96×24 to 38×12, pastes text, submits, reviews, cancels and compares terminal settings after both exit keys.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/fd3dace0fe3405ef59a5930cdd1fbbb4003e0356/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
-## Offline fixture controls and boundaries
+## Select a conversation
 
-| Key | Fixture effect |
-| --- | --- |
-| Enter in composer | Submit one nonblank draft to the preview |
-| Tab | Switch between composer and request |
-| A or D, then Enter | Select approval or denial and confirm once |
-| Esc in review | Return without answering |
-| Ctrl-K | Request cancellation once |
-| Ctrl-Q or Ctrl-C | Exit and restore the terminal |
-
-`Command` separates a host alias, bot name and exact thread UUID. A missing target means the default conversation. Default and named bot resolution currently exit 1 with a diagnostic. Invalid syntax exits 2. Only an explicit standalone `--fixture` opens the preview.
+Run inside Rex with a running test daemon and its matching `botd` on PATH.
 
 ```sh
 ./pulse
-./pulse --host nas attach chief
+./pulse attach chief
+./pulse attach --thread "$THREAD_ID"
+PULSE_ROUTE=/absolute/path/to/botlib-route ./pulse --host nas attach chief
 ```
 
-`ThreadView` holds one prompt and reply, task progress, tool detail and a request. `Workspace` owns the editor and review selection. The key handler returns an `Intent`. The preview consumes it in memory. The live view renders the shared client directly. Pulse has no Wire codec, provider, scheduler or durable decision store.
+Bare Pulse selects local chief. An omitted bot name selects chief on the selected route. A standalone session has its own thread UUID. Give the full UUID to `attach --thread`. Pulse never substitutes a standing thread for that UUID. Invalid syntax exits 2. Connection, access and terminal errors exit 1. `--fixture` is an explicit offline mode.
 
-At 80 columns tasks move right. Below 34×10 only resize and quit are available. Focus loss or resize clears a choice. Bracketed paste edits the composer only. The monochrome snapshot in `workspace_tests.blood` includes an explicit request and error. The terminal mark uses a vertical eye and a short underline. On #101316 the #FF6577 text contrast is 6.55:1 and the #DC1F3A accent is 3.82:1. On white the accent is 4.88:1. The preview uses a dark surface or terminal defaults with `NO_COLOR=1`.
+Local sessions start `botd bridge`. A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. Named SSH routing still requires qualification.
 
-## Qualification still required
+For a temporary PATH installation alongside BotUI, run
 
-- Verify default and named hosts, unknown host and revoked access. Check the selected thread before enabling inputs. Show actual request options, clear stale selections and block replay after an uncertain outcome.
-- Qualify the temporary trusted transport separately. Verify local routing, authentication, TLS, loss and clean shutdown with disposable configuration. Keep credentials outside the UI. A Blood replacement needs independent verification before retiring that transport.
-- Use a disposable daemon with approval required. In Rex, test the Rust harness and Heme separately. Attach the exact session UUID, submit once, compare the pending request with a second client, answer once, interrupt during streaming, reconnect and verify history. Exercise queued cancellation separately. Reopen the same session with `botui attach --session "$SESSION_ID"` or the standing thread with `botui --host nas attach chief`.
-- Compare the one-color mark at 16 px against approved artwork. Check the light theme, low-color terminals, selection and cursor in Rex. The PTY tests cover Linux terminal behavior only.
+```sh
+preview=$(mktemp -d)
+install -m 755 ./pulse "$preview/pulse"
+PATH="$preview:$PATH" command -v pulse
+PATH="$preview:$PATH" command -v botui
+PATH="$preview:$PATH" pulse --help
+```
 
-For rollback, quit Pulse and run `botui` from the existing installation. The build stays in this directory and leaves the Rust binary, configuration and command names unchanged.
+Quit and run `botui` from the existing installation to roll back. No botd configuration, BotUI files or Rust command names change.
+
+## Keyboard
+
+| Key | Live action |
+| --- | --- |
+| Enter | Submit a nonblank draft once |
+| Tab | Review the first pending request |
+| 1 or 2, then Enter | Select the displayed option and confirm after its label appears |
+| Esc | Leave review without sending |
+| Ctrl-K | Interrupt a running or starting turn, otherwise cancel a queued turn |
+| Ctrl-Q or Ctrl-C | Restore the terminal and exit |
+
+Only short summaries with one or two distinct visible option labels can be answered. Use BotUI for more options, full details or older messages. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
+
+At 80 columns tasks move right. Below 34×10 only resize and quit are available. The eye and underline form the terminal mark. On #101316 the #FF6577 small text contrast is 6.55:1 and the #DC1F3A accent is 3.82:1. On white the accent is 4.88:1. Use `NO_COLOR=1` for terminal defaults. Review uses reverse video, labels and a separate confirmation. Kitty key-release reporting stays off. See the monochrome request and error snapshot in `workspace_tests.blood`.
+
+## Ownership and recovery
+
+`Command` separates route, bot and exact thread. `Live` holds the draft, review selection and displayed epoch. `botlib.client.resolve` binds a bot through management. `botlib.client.open` subscribes directly to a UUID. The client owns Wire framing, snapshots, gaps, offered option IDs and command results. Pulse generates fresh UUIDv7 identifiers and forwards client bytes through separate pipes. Only botd grants authority, schedules work and records history.
+
+Input requires an existing live thread, operator role, matching epoch, focus and no in-flight or uncertain command. A version-zero stream stays subscribed while awaiting creation. Receipts expire on the next epoch. A failed item alone does not establish that a permission was denied. Cancellation separators are display-only and require interruption or cancellation metadata.
+
+On clean link loss or heartbeat timeout after attachment, Pulse attempts one fresh bridge on the same route. It clears review, verifies the server, log, role and thread, and restores an unsent draft without submitting. Unknown outcomes stop writes. Verify the command ID on the original daemon before retrying. Pulse never automatically replays or marks an outcome reconciled.
+
+## Live Linux test
+
+Use a non-root account, PostgreSQL 17 tools, procps, Python 3.11+ and the pinned daemon. Run in `blood/` after building Pulse.
+
+```sh
+tools=$(mktemp -d)
+cargo install --git https://github.com/odonckers/botd.git --rev 1065fdfe7819180f5057f168448a0711cd7507e4 --locked --debug --bin botd --root "$tools" botd
+PATH="$tools/bin:$(pg_config --bindir):$PATH" python3 -B live_pty_test.py
+```
+
+The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in an isolated home. It reconnects chief after terminating only Pulse's bridge, verifies an unsent draft, opens a separate session, compares pending decisions with `botd decide`, approves, interrupts, resizes, submits once, denies and interrupts again. It checks peer event counts and terminal restoration.
+
+## Remaining qualification
+
+- Exercise authenticated named routes, revocation, lost replies and queued cancellation on a disposable host. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
+- In Rex, exercise the Rust harness and Heme separately. With approval required, run `botd new --project "$PWD" --model heme/default "probe"`. Attach the returned session UUID, compare the request with a second client, answer once, interrupt during streaming and reopen with `botui attach --session "$SESSION_ID"`. Verify the same history. Keep the Rust fallback through independent qualification.
+- Compare the one-color mark at 16 px against approved artwork. Check light and low-color palettes, cursor and selection on actual terminals. Linux PTY checks alone cannot qualify other platforms.

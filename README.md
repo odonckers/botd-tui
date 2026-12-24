@@ -1,6 +1,6 @@
 # botui
 
-The [Pulse terminal preview](blood/README.md) runs separately with synthetic data. Keep using botui for live conversations.
+The [Pulse terminal preview](blood/README.md) is a separate Blood executable for disposable botd sessions. Keep botui installed for rollback.
 
 `botui` is the terminal client for [botd](https://github.com/odonckers/botd). Follow one conversation, switch sessions with the Command Center and answer pending requests without leaving the terminal.
 

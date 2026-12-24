@@ -13,6 +13,7 @@ test "disconnected views hide stale thread data and reject input" {
 test "the live renderer shows labels and discards a stale selection" {
   let s = live("01941234-0abc-7000-8000-111111111111")
   s.client.live = true
+  s.client.exists = true
   s.client.host.role = "operator"
   s.client.pending.push(botlib.client.Pending {
     id: "r", turn: "t", agent: false, summary: "Inspect fixture",
@@ -47,6 +48,7 @@ test "review never offers a clipped choice" {
 test "a pending request takes priority over a message receipt" {
   let s = live("01941234-0abc-7000-8000-111111111111")
   s.client.live = true
+  s.client.exists = true
   s.client.host.role = "operator"
   s.client.result = "accepted"
   s.client.streaming.push(botlib.client.Item { id: "opaque", turn: "t", kind: "assistant_text", text: "Marker", status: "" })
@@ -62,6 +64,7 @@ test "a pending request takes priority over a message receipt" {
 test "only a cancelled turn separates a trailing cancellation marker" {
   let s = live("01941234-0abc-7000-8000-111111111111")
   s.client.live = true
+  s.client.exists = true
   s.client.turns.push(botlib.client.Turn { id: "t", phase: "cancelled" })
   s.client.items.push(botlib.client.Item { id: "x", turn: "t", kind: "assistant_message", text: "doneCancelled", status: "" })
   let app = tui.TestApp.new<Intent>(80, 15)
@@ -76,10 +79,75 @@ test "only a cancelled turn separates a trailing cancellation marker" {
 test "a message receipt expires after the next transition" {
   let s = live("01941234-0abc-7000-8000-111111111111")
   s.client.live = true
+  s.client.exists = true
   s.client.host.role = "operator"
   s.client.result = "accepted"
   s.receipt = "Message sent"
   assert status(s) == "Message sent"
   s.client.epoch += 1
   assert status(s).is_empty()
+}
+
+test "bare Pulse resolves local chief and explicit hosts stay selected" {
+  let bare = selected(parse([]))
+  assert bare.client.thread.is_empty()
+  assert bare.client.target is .Some(t) && t.name == "chief" && t.route == "local"
+  let remote = selected(parse(["--host", "nas", "attach", "worker"]))
+  assert remote.client.target is .Some(r) && r.name == "worker" && r.route == "nas"
+  let id = "01941234-0abc-7000-8000-111111111111"
+  let exact = selected(parse(["attach", "--thread", id.clone()]))
+  assert exact.client.target is .None && exact.client.thread == id
+}
+
+test "reconnecting never exposes a replacement server or role" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.host = botlib.client.Host { server: "fixture", log_id: "one", role: "operator" }
+  s.client.live = true
+  s.client.exists = true
+  assert same_identity(mut s)
+  s.client.host.log_id = "two"
+  assert !same_identity(mut s)
+  s.client.host.log_id = "one"
+  s.client.host.role = "observer"
+  assert !same_identity(mut s)
+}
+
+test "unknown outcomes forbid more actions" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.host.role = "operator"
+  s.width = 80
+  s.height = 20
+  assert writable(s)
+  s.client.unknown = "uncertain"
+  assert !writable(s)
+  assert status(s).contains("unknown")
+}
+
+test "a failed item and an assistant denial keep their own labels" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "", text: "", status: "failed" })
+  s.client.items.push(botlib.client.Item { id: "j", turn: "t", kind: "assistant_message", text: "Denied", status: "completed" })
+  let app = tui.TestApp.new<Intent>(38, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Item status  Failed")
+  assert app.contains("Assistant  Denied")
+  assert !app.contains("Update")
+}
+
+test "an empty subscription is read only until creation" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.host.role = "operator"
+  let app = tui.TestApp.new<Intent>(38, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !writable(s)
+  assert app.contains("Waiting for thread")
+  s.client.exists = true
+  s.client.epoch += 1
+  app.draw { mut v => thread(mut s, mut v) }
+  assert writable(s)
 }
