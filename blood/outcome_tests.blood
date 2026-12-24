@@ -112,3 +112,19 @@ test "completion and the recorded answer are independent of the interrupt flag" 
   assert app.contains("Answer  Allow once") && app.contains("Turn  Completed")
   assert !app.contains("Interrupt")
 }
+
+test "conflicting historical labels leave the thread readable without naming a choice" {
+  let s = live("t")
+  assert !s.client.start().is_empty()
+  let hello = botlib.frame(r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#)
+  assert !s.client.feed(hello.view_of()).is_empty()
+  let history = botlib.frame(r#"{"type":"snapshot","subscription":1,"sequence":9,"body":{"kind":"thread","stream":{"id":"t","version":6,"thread":{"id":"t",
+    "turns":[{"id":"u","state":{"phase":"settled","outcome":{"kind":"interrupted"}}}],"items":[],
+    "requests":[{"id":"r","turn":"u","details":{"kind":"approval","options":[{"id":"opaque","label":"Allow"},{"id":"opaque","label":"Reject"}]},
+    "resolution":{"kind":"answered","answer":{"kind":"choose","option":"opaque"}}}]}}}}"#)
+  assert s.client.feed(history.view_of()).is_empty() && s.client.live
+  let app = tui.TestApp.new_mono<Intent>(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Turn  Interrupted") && app.contains("Request  Answered")
+  assert !app.contains("opaque") && !app.contains("Allow") && !app.contains("Reject")
+}
