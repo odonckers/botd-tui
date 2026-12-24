@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -114,19 +115,28 @@ def exercise(root, env):
                 os.write(fd, b"\r")
                 frame = read(fd, b"Pending")
                 assert b"accepted" not in frame
-    # Stop only the disposable bridge so it cannot acknowledge the next write.
-    with terminal(env, "attach", "--thread", thread, exit_code=1) as (fd, proc):
-        read(fd, b"Write a message")
-        with bridge_handle(proc) as handle:
-            signal.pidfd_send_signal(handle.fileno(), signal.SIGSTOP)
-            try:
-                os.write(fd, b"uncertain\rsecond\r")
-                read(fd, b"Awaiting botd")
-            finally:
-                signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
-        error = read(fd, b"Do not resend")
-        assert b"outcome unknown" in error and thread.encode() in error
-        assert b"original daemon" in error and b"Reconnecting" not in error
+    for quit_key in (None, b"\x11", b"\x03"):
+        # Hold the disposable bridge before the send so it cannot acknowledge it.
+        with terminal(env, "attach", "--thread", thread, exit_code=1) as (fd, proc):
+            read(fd, b"Write a message")
+            with bridge_handle(proc) as handle:
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGSTOP)
+                try:
+                    os.write(fd, b"uncertain\rsecond\r")
+                    read(fd, b"Awaiting botd")
+                    if quit_key:
+                        os.write(fd, quit_key)
+                    else:
+                        signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+                    error = read(fd, b"Do not resend")
+                    assert re.search(rb"outcome unknown for command [0-9a-f-]{36}", error)
+                    assert thread.encode() in error and b"original daemon" in error
+                    assert b"Reconnecting" not in error
+                finally:
+                    try:
+                        signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
     events = (root / "events").read_text().splitlines()
     assert events.count("session/prompt") == events.count("session/cancel") == 2, events
     assert events.count("allow_once") == events.count("reject_once") == 1, events

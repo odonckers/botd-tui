@@ -110,7 +110,7 @@ cargo install --git https://github.com/odonckers/botd.git --rev 1065fdfe7819180f
 PATH="$tools/bin:$(pg_config --bindir):$PATH" python3 -B live_pty_test.py
 ```
 
-The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in an isolated home. It reconnects chief after terminating only Pulse's bridge, verifies an unsent draft, opens a separate session, compares pending decisions with `botd decide`, approves, interrupts, resizes, submits once, denies and interrupts again. It also stops the bridge while a command awaits a reply, checks that Pulse exits with recovery guidance and verifies that no second prompt reached the peer. It checks event counts and terminal restoration.
+The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in an isolated home. It reconnects chief after terminating only Pulse's bridge, verifies an unsent draft, opens a separate session, compares pending decisions with `botd decide`, approves, interrupts, resizes, submits once, denies and interrupts again. It also withholds a reply and tests bridge loss, Ctrl-Q and Ctrl-C separately. It checks that Pulse exits nonzero with the command ID and recovery guidance and verifies that no second prompt reached the peer. It checks event counts and terminal restoration.
 
 ## Remaining qualification
 

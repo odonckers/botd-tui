@@ -161,8 +161,9 @@ fn attach(cmd: Command) -> u8 needs {
     }
     defer std.sys.IoChild.abort(move child)
     s.disconnected = false
-    if session(mut s, mut child) { return 0 }
+    let quit = session(mut s, mut child)
     s.client.lost()
+    if quit && s.client.unknown.is_empty() { return 0 }
     if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
       || !s.client.error.is_empty() || attempt == 1 { break }
     s.review = false
