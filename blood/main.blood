@@ -1,0 +1,83 @@
+namespace pulse
+
+fn preview(mut s: Workspace, intent: Intent) -> tui.Action {
+  match intent {
+    .Quit => return .Quit,
+    .Submit => {
+      s.thread.prompt = s.editor.text()
+      s.editor.clear()
+      s.notice = "Fixture: submitted"
+    },
+    .Approve => s.notice = "Fixture: approved",
+    .Deny => s.notice = "Fixture: denied",
+    .Cancel => s.notice = "Fixture: cancel requested",
+    .None => {},
+  }
+  .Redraw
+}
+
+fn input(mut s: Workspace, ev: terminal.Event, rx: [u8]) -> tui.Action {
+  match ev {
+    .Focus { gained } => {
+      s.active = gained
+      s.choice = .None
+    },
+    .Resize { .. } => s.choice = .None,
+    .Key { code, mods, kind, .. } => {
+      if kind == terminal.KEY_RELEASE { return .None }
+      if mods == terminal.MOD_CTRL && (code == 'c' || code == 'q') { return preview(mut s, .Quit) }
+      if !s.active || s.small { return .None }
+      if kind == terminal.KEY_REPEAT && (s.review || code == terminal.KEY_ENTER || code == terminal.KEY_TAB) { return .None }
+      let intent = key(mut s, code, mods)
+      return preview(mut s, intent)
+    },
+    .Paste { span } => {
+      if s.active && !s.small && !s.review {
+        let start = span.off.to_u64()
+        s.editor.paste(std.text.from_utf8_lossy(rx[start..start + span.len.to_u64()]))
+      }
+    },
+    _ => return .None,
+  }
+  .Redraw
+}
+
+fn launch() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+  let config = tui.RunConfig { title: "Pulse", mouse: false }
+  let caps = terminal.caps_from_env()
+  let rt = tui.Runtime.new<Intent>(80, 24, ui.tokens.Theme.Dark, caps, config)
+  let wake = terminal.WakeChannel.open()
+  defer terminal.WakeChannel.close(move wake)
+  let inbox = std.sync.Channel.new<Intent>(16)
+  defer std.sync.Channel.release(inbox)
+  let state = fixture()
+  state.mono = caps.color == terminal.ColorDepth.Mono
+  let status = tui.run(
+    mut rt, mut state, config, wake, inbox,
+    { mut s, mut v => draw(mut s, mut v) },
+    { mut s, move msg => preview(mut s, msg) },
+    { mut s, ev, rx => input(mut s, ev, rx) },
+  )
+  if status == 0 { 0 } else { 1 }
+}
+
+/// Launch the explicit offline preview or diagnose unavailable live attachment.
+pub fn main() -> u8 {
+  provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
+    let cmd = parse(std.os.args())
+    let usage = "Usage: pulse [--host NAME] [attach BOT | attach --thread UUID]\n       pulse --fixture   Offline keyboard preview"
+    match cmd.mode {
+      .Fixture => {
+        let status = launch()
+        if status != 0 { std.sys.Stdio.eprintln("Error: Pulse needs an interactive terminal.") }
+        status
+      },
+      .Help => { std.sys.Stdio.eprintln(usage); 0 },
+      .Invalid => { std.sys.Stdio.eprintln(usage); 2 },
+      .Live => {
+        std.sys.Stdio.eprintln("Error: live client unavailable. Use botui with the same arguments.")
+        1
+      },
+    }
+  }
+}

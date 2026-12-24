@@ -1,0 +1,70 @@
+namespace pulse
+
+test "a narrow workspace retains the request and tool" {
+  let state = fixture()
+  let app = tui.TestApp.new<Intent>(38, 12)
+  app.draw { mut v => draw(mut state, mut v) }
+  assert app.contains("Request")
+  assert app.contains("read notes.txt")
+}
+
+test "review requires a choice and confirmation and never repeats" {
+  let s = fixture()
+  assert key(mut s, terminal.KEY_TAB, 0) == Intent.None
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+  assert key(mut s, 'd', 0) == Intent.None
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.Deny
+  assert !s.review
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+}
+
+test "submit once and keep cancellation separate" {
+  let s = fixture()
+  key(mut s, 'x', 0)
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.Submit
+  preview(mut s, .Submit)
+  assert s.thread.prompt == "x"
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+  assert key(mut s, 'k', terminal.MOD_CTRL) == Intent.Cancel
+}
+
+test "monochrome request and error snapshot" {
+  let s = fixture()
+  s.mono = true
+  s.notice = "Error: access revoked"
+  let app = tui.TestApp.new_mono<Intent>(40, 12)
+  app.draw { mut v => draw(mut s, mut v) }
+  assert app.text() == " [|_ Pulse / chief   FIXTURE\n\n You    Summarize the field notes.\n Chief  I need to read the local file.\n\n\n Task  1/2  Inspect notes\n Tool  read notes.txt\n Request  Allow file access?\n Error: access revoked\n Write a message\n Enter send Tab review ^K stop ^Q quit"
+}
+
+test "focusing out disarms a decision" {
+  let s = fixture()
+  key(mut s, terminal.KEY_TAB, 0)
+  key(mut s, 'a', 0)
+  input(mut s, .Focus { gained: false }, "")
+  input(mut s, .Focus { gained: true }, "")
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+}
+
+test "resize disarms a choice and hides the input on tiny panes" {
+  let s = fixture()
+  let app = tui.TestApp.new<Intent>(96, 24)
+  app.draw { mut v => draw(mut s, mut v) }
+  assert app.row(9).contains("You") && app.row(9).contains("Task")
+  key(mut s, terminal.KEY_TAB, 0)
+  key(mut s, 'a', 0)
+  app.resize(28, 8)
+  app.draw { mut v => draw(mut s, mut v) }
+  assert app.contains("Resize to 34x10")
+  app.resize(38, 12)
+  app.draw { mut v => draw(mut s, mut v) }
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+}
+
+test "paste in review cannot select or confirm" {
+  let s = fixture()
+  key(mut s, terminal.KEY_TAB, 0)
+  input(mut s, .Paste { span: .{ off: 0, len: 2 } }, "a\r")
+  assert key(mut s, terminal.KEY_ENTER, 0) == Intent.None
+  assert s.editor.is_empty()
+}
