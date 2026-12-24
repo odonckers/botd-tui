@@ -427,28 +427,17 @@ pub fn lines(mirror: &ThreadMirror, width: u16, bot: &str, model: &crate::Model)
     }
     for turn in thread.turns() {
         let turn_items = items.get(&turn.id()).map_or(&[][..], Vec::as_slice);
-        let mut at = 0;
-        while at < turn_items.len() {
-            let run = turn_items[at..]
-                .iter()
-                .take_while(|i| crate::tasks::reach(i).is_some())
-                .count();
-            if run > 0 {
-                thread_tree(&mut out, &turn_items[at..at + run]);
-                at += run;
-            } else {
-                item_lines(
-                    &mut out,
-                    mirror,
-                    turn_items[at],
-                    bot,
-                    turn.carries().is_some(),
-                );
-                at += 1;
-            }
-        }
+        let decisions = requests.get(&turn.id()).map_or(&[][..], Vec::as_slice);
+        turn_body(
+            &mut out,
+            mirror,
+            turn_items,
+            decisions,
+            bot,
+            turn.carries().is_some(),
+        );
         live_items(&mut out, mirror, thread, turn.id(), bot);
-        for request in requests.get(&turn.id()).into_iter().flatten() {
+        for request in decisions.iter().filter(|r| r.is_open()) {
             let key = (thread.id(), request.id());
             let pending = model.submissions.get(&key).copied();
             let keys = answered_by_keys == Some(request.id());
@@ -485,6 +474,48 @@ pub fn lines(mirror: &ThreadMirror, width: u16, bot: &str, model: &crate::Model)
     }
     out.align(gutter, rule);
     out
+}
+
+// Items and decisions arrive in separate lists. Keep the decision record
+// above the final answer, with live text and unanswered prompts below it.
+fn turn_body(
+    out: &mut Out,
+    mirror: &ThreadMirror,
+    items: &[&Item],
+    decisions: &[&Request],
+    bot: &str,
+    inbox: bool,
+) {
+    let end = items
+        .iter()
+        .rposition(|i| {
+            !matches!(
+                i.content(),
+                ItemContent::Harness(HarnessContent::AssistantMessage { .. })
+            )
+        })
+        .map_or(0, |i| i + 1);
+    let (turn_items, replies) = items.split_at(end);
+    let mut at = 0;
+    while at < turn_items.len() {
+        let run = turn_items[at..]
+            .iter()
+            .take_while(|i| crate::tasks::reach(i).is_some())
+            .count();
+        if run > 0 {
+            thread_tree(out, &turn_items[at..at + run]);
+            at += run;
+        } else {
+            item_lines(out, mirror, turn_items[at], bot, inbox);
+            at += 1;
+        }
+    }
+    for request in decisions.iter().filter(|r| !r.is_open()) {
+        request_lines(out, request, false, None, false);
+    }
+    for item in replies {
+        item_lines(out, mirror, item, bot, inbox);
+    }
 }
 
 fn live_items(

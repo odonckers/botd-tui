@@ -3066,3 +3066,44 @@ fn a_short_terminal_shows_the_whole_file_path_above_the_answer_keys() {
         );
     }
 }
+
+#[test]
+fn a_resolved_request_cannot_push_the_final_reply_off_the_bottom() {
+    let mut events = running("review this project");
+    for id in [REQUEST, SECOND] {
+        let mut read = approval();
+        let ThreadEvent::RequestOpened {
+            request,
+            details: RequestDetails::Approval {
+                summary, action, ..
+            },
+            ..
+        } = &mut read
+        else {
+            unreachable!()
+        };
+        *request = id;
+        *action = ApprovalAction::FileRead;
+        *summary = format!(
+            "Send src/{}lib.rs from this project to Codex once?",
+            "client/".repeat(16)
+        );
+        events.push(read);
+        events.push(ThreadEvent::RequestResolved {
+            turn: TURN,
+            request: id,
+            resolution: botd_client::domain::RequestResolution::Answered {
+                answer: RequestAnswer::Choose {
+                    option: "deny".to_owned(),
+                },
+            },
+        });
+    }
+    events.extend(reply("Review complete"));
+    let mut ui = Ui::new(48, 16);
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("Review complete"), "{}", ui.screen());
+    assert!(ui.shows("answered: Deny"), "{}", ui.screen());
+    assert!(!ui.shows("1 Allow"));
+}
