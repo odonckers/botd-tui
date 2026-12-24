@@ -33,7 +33,7 @@ PULSE_ROUTE=/absolute/path/to/botlib-route ./pulse --host nas attach chief
 
 Bare Pulse selects local chief. An omitted bot name selects chief on the selected route. A standalone session has its own thread UUID. Give the full UUID to `attach --thread`. Pulse never substitutes a standing thread for that UUID. Invalid syntax exits 2. Connection, access and terminal errors exit 1. `--fixture` is an explicit offline mode.
 
-Local sessions start `botd bridge`. A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. Named SSH routing still requires qualification.
+Local sessions start `botd bridge`. A nonlocal alias requires the separately built botlib-route executable. Pulse passes `--host` and the alias as separate arguments, without a shell. The route owns endpoint authentication. There is no retry on a different host. Use only disposable loopback routes for tests. The loopback test below covers one explicit SSH route.
 
 For a temporary PATH installation alongside BotUI, run
 
@@ -46,6 +46,30 @@ PATH="$preview:$PATH" pulse --help
 ```
 
 Quit and run `botui` from the existing installation to roll back. No botd configuration, BotUI files or Rust command names change.
+
+## Named loopback route
+
+Build the [trusted route opener](https://github.com/odonckers/botlib/tree/7c519211e6f676128568701c423d9ec19801c026/route) separately. In an empty work directory run
+
+```sh
+git clone --no-checkout https://github.com/odonckers/botlib.git route-source
+cd route-source
+git checkout --detach 7c519211e6f676128568701c423d9ec19801c026
+cd route
+blood pkg fetch
+blood build botroute.main --dev -o ./botlib-route
+export PULSE_ROUTE="$PWD/botlib-route"
+```
+
+For a Linux integration trial use a disposable non-root SSH client account with a private home and config, a fresh key pair, and a temporary server listening on 127.0.0.1 only. OpenSSH can resolve the home through the account database independently of HOME. Isolate the actual SSH configuration and agent. Map `synthetic.invalid` to 127.0.0.1 and the test port in that isolated SSH config. Restrict the server to the fixed `botd bridge` command against the disposable daemon. Add the following to the isolated botd config.
+
+```toml
+[hosts.nas]
+routes = [{ kind = "bridge", command = ["ssh", "synthetic.invalid", "botd", "bridge"] }]
+autostart = false
+```
+
+In the Pulse build directory, run `./pulse --host nas attach chief` before provisioning the test host key. Expect a host error. Pin the generated server public key in the isolated known-hosts file and repeat. Expect `nas / chief`. Check `./pulse --host missing attach chief` fails with no local fallback. Use `./pulse --host nas attach --thread "$THREAD_ID"` for the standalone session.
 
 ## Keyboard
 
@@ -84,6 +108,6 @@ The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in a
 
 ## Remaining qualification
 
-- Exercise authenticated named routes, revocation, lost replies and queued cancellation on a disposable host. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
+- Exercise live revocation, a committed change with a lost reply and queued cancellation on a disposable host. The Linux trials cover loopback SSH, host-key rejection and a bridge killed while awaiting a reply. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
 - In Rex, exercise the Rust harness and Heme separately. With approval required, run `botd new --project "$PWD" --model heme/default "probe"`. Attach the returned session UUID, compare the request with a second client, answer once, interrupt during streaming and reopen with `botui attach --session "$SESSION_ID"`. Verify the same history. Keep the Rust fallback through independent qualification.
 - Compare the one-color mark at 16 px against approved artwork. Check light and low-color palettes, cursor and selection on actual terminals. Linux PTY checks alone cannot qualify other platforms.
