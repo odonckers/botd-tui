@@ -211,7 +211,6 @@ fn rename_keeps_the_same_thread_and_draft_retires_the_record() {
     }
     model.screen = Screen::Draft {
         root: String::new(),
-        starting: None,
     };
     link.sync(
         &model,

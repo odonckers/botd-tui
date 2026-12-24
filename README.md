@@ -38,6 +38,8 @@ If the server name, log ID or role changes, or a subscription is refused, botui 
 
 At 128 columns the Command Center stays on the left. Press `p` in the transcript or `Ctrl+X p` while writing. Type to search, switch grouping with Ctrl+G, cycle filters with Tab, select with arrows and Enter or tap a row. Escape returns to your draft. Counts cover unarchived sessions on this host. Needs you counts open decisions by session, Working counts running sessions, and `?` or `+` indicates missing or partial information.
 
+Before sending a new session’s first message, press **Ctrl+X M** (uppercase M). Type `profile/model` and press Enter, or tap **Use for this session**. The draft shows the selected model. To use the project default again, open the picker and press Enter with the field empty. Esc cancels. Only an operator can choose a model. A different profile or model starts without the default model’s options. The harness decides which models it can run.
+
 Tasks appear in a list on the right at 80 columns. The composer uses the terminal’s black and white palette entries and drops its extra padding on short screens. Use `t` or `Ctrl+X t` to toggle them, or `Ctrl+X l` to focus them at any width. Prompt times are UTC creation times from UUIDv7 item IDs. Other IDs show `--:--`. Replies have no separate timestamp. Small screens stack the byline above the message.
 
 Legacy `[tui]` keys `border` and `panes` are accepted and ignored. No file is rewritten. Set `NO_COLOR=1` for monochrome output and ASCII dividers.

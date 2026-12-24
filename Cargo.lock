@@ -84,7 +84,7 @@ dependencies = [
 [[package]]
 name = "botd-client"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=65582302424c758eebd4ab4dd0959873c4c03a49#65582302424c758eebd4ab4dd0959873c4c03a49"
+source = "git+https://github.com/odonckers/botd?rev=d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a#d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a"
 dependencies = [
  "botd-config",
  "botd-domain",
@@ -102,7 +102,7 @@ dependencies = [
 [[package]]
 name = "botd-config"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=65582302424c758eebd4ab4dd0959873c4c03a49#65582302424c758eebd4ab4dd0959873c4c03a49"
+source = "git+https://github.com/odonckers/botd?rev=d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a#d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a"
 dependencies = [
  "botd-domain",
  "libc",
@@ -113,7 +113,7 @@ dependencies = [
 [[package]]
 name = "botd-domain"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=65582302424c758eebd4ab4dd0959873c4c03a49#65582302424c758eebd4ab4dd0959873c4c03a49"
+source = "git+https://github.com/odonckers/botd?rev=d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a#d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a"
 dependencies = [
  "schemars",
  "serde",
@@ -124,7 +124,7 @@ dependencies = [
 [[package]]
 name = "botd-protocol"
 version = "0.2.0"
-source = "git+https://github.com/odonckers/botd?rev=65582302424c758eebd4ab4dd0959873c4c03a49#65582302424c758eebd4ab4dd0959873c4c03a49"
+source = "git+https://github.com/odonckers/botd?rev=d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a#d2f203d3bbd18e3aca1b6a9366f7aea88e3e0d5a"
 dependencies = [
  "botd-domain",
  "hmac",

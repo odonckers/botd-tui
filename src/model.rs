@@ -21,12 +21,7 @@ pub enum Screen {
     /// Nothing chosen yet.
     Empty,
     /// A session not yet created: it is created with its first message.
-    Draft {
-        root: String,
-        /// The first message, once sent, while the server creates the
-        /// session.
-        starting: Option<String>,
-    },
+    Draft { root: String },
     /// A session the server has.
     Thread(ThreadId),
 }
@@ -88,6 +83,7 @@ pub enum List {
     /// Sessions and bots to switch to, and projects to start a session in.
     #[default]
     Sessions,
+    Model,
     Contacts,
     /// The command palette: every action.
     Commands,
@@ -110,6 +106,8 @@ pub struct Picker {
 /// its undo history.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Draft {
+    /// The explicit model, if any, for a session's first message.
+    pub selection: Option<String>,
     pub text: String,
     pub cursor: usize,
     pub undo: Vec<(String, usize)>,
@@ -180,6 +178,9 @@ pub struct Model {
     /// hidden when wide, open over the main pane when narrow.
     pub side_toggled: bool,
     pub drafts: HashMap<DraftKey, Draft>,
+    /// Retain the draft while awaiting the result, even if the operator
+    /// switches projects. Pending prompts can never be sent a second time.
+    pub(crate) pending_starts: HashMap<String, Draft>,
     pub vim: Vim,
     /// The pane prefix was pressed: the next key is looked up among the
     /// pane keys.
@@ -254,6 +255,7 @@ impl Model {
             spin: 0,
             side_toggled: false,
             drafts: HashMap::new(),
+            pending_starts: HashMap::new(),
             vim: Vim::default(),
             panes: false,
             slash: None,
@@ -291,11 +293,9 @@ impl Model {
 
     pub fn draft_key(&self) -> Option<DraftKey> {
         match &self.screen {
-            Screen::Empty
-            | Screen::Draft {
-                starting: Some(_), ..
-            } => None,
-            Screen::Draft { root, .. } => Some(DraftKey::New(root.clone())),
+            Screen::Empty => None,
+            Screen::Draft { root } if self.pending_starts.contains_key(root) => None,
+            Screen::Draft { root } => Some(DraftKey::New(root.clone())),
             Screen::Thread(id) => Some(DraftKey::Thread(*id)),
         }
     }
@@ -329,7 +329,10 @@ pub enum Event {
     },
     /// A command failed; the text says what and why.
     Failed(String),
-    StartFailed(String),
+    StartFailed {
+        root: String,
+        reason: String,
+    },
     AnswerFailed {
         thread: ThreadId,
         request: RequestId,
@@ -344,7 +347,7 @@ pub enum Event {
     },
     /// The server may have committed a message. Never put it back into a draft.
     MessageUnconfirmed {
-        starting: bool,
+        starting: Option<String>,
     },
     /// A message to `thread` was not sent: `text` goes back to its
     /// composer, and `reason` says why.
@@ -367,6 +370,7 @@ pub enum Effect {
     /// it and sends it `prompt`, then reports [`Event::Started`].
     Start {
         root: String,
+        selection: Option<String>,
         title: String,
         prompt: String,
     },

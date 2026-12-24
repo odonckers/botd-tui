@@ -152,6 +152,7 @@ pub enum Action {
     /// Opens the `[tools]` command of a kind for the thread on screen.
     Tool(ToolKind),
     OpenPicker,
+    SessionModel,
     Contacts,
     /// Opens the command palette.
     Palette,
@@ -330,6 +331,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::FocusRight, "focus_right", Any(&[ch('l'), code(KeyCode::Right), ctrl('l')]), Some("right"), "Focus the task pane, opening it if hidden."),
     spec(C::Panes, A::FocusNext, "focus_next", Any(&[ch('w'), code(KeyCode::Tab), ctrl('w'), ctrl('x')]), None, "Focus the next pane."),
     spec(C::Panes, A::OpenPicker, "picker", Any(&[ch('p'), ch(' ')]), Some("sessions"), "Switch to a session or bot, or start a session."),
+    spec(C::Panes, A::SessionModel, "model", Any(&[ch('M')]), Some("model"), "Choose a profile/model for this new session."),
     spec(C::Panes, A::Top, "top", Any(&[code(KeyCode::Home)]), Some("first"), "Go to the first row of this pane."),
     spec(C::Panes, A::Bottom, "bottom", Any(&[code(KeyCode::End)]), Some("last"), "Go to the last row of this pane."),
     spec(C::Panes, A::InspectOutput, "inspect_output", Any(&[ch('o')]), Some("omitted"), "Inspect omitted output."),

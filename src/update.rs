@@ -106,7 +106,8 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             Vec::new()
         }
         Event::Started { root, thread } => {
-            if matches!(&model.screen, Screen::Draft { root: r, .. } if *r == root) {
+            model.pending_starts.remove(&root);
+            if matches!(&model.screen, Screen::Draft { root: r } if *r == root) {
                 model.drafts.remove(&DraftKey::New(root));
                 model.screen = Screen::Thread(thread);
                 model.focus = Focus::Composer(Mode::Insert);
@@ -138,9 +139,9 @@ pub(crate) fn step(model: &mut Model, event: Event, data: &Data) -> Vec<Effect> 
             model.notice = Some(message);
             vec![]
         }
-        Event::StartFailed(message) => {
-            restore_start(model);
-            model.notice = Some(message);
+        Event::StartFailed { root, reason } => {
+            restore_start(model, &root);
+            model.notice = Some(reason);
             vec![]
         }
         Event::MessageUnconfirmed { starting } => {
@@ -200,19 +201,18 @@ fn prepare_input(model: &mut Model, data: &Data, event: &Event) -> bool {
     contacts
 }
 
-fn restore_start(model: &mut Model) {
-    if let Screen::Draft { root, starting } = &mut model.screen
-        && let Some(prompt) = starting.take()
-    {
-        let draft = model.drafts.entry(DraftKey::New(root.clone())).or_default();
-        draft.cursor = prompt.len();
-        draft.text = prompt;
+fn restore_start(model: &mut Model, root: &str) {
+    if let Some(draft) = model.pending_starts.remove(root) {
+        model.drafts.insert(DraftKey::New(root.into()), draft);
+        if matches!(&model.screen, Screen::Draft {root: here} if here == root) {
+            insert_mode(model);
+        }
     }
 }
 
-fn unconfirmed(model: &mut Model, first: bool) {
-    if first && let Screen::Draft { starting, .. } = &mut model.screen {
-        *starting = None;
+fn unconfirmed(model: &mut Model, first: Option<String>) {
+    if let Some(root) = first {
+        model.pending_starts.remove(&root);
     }
     model.notice = Some("Send unconfirmed · check history before retrying".into());
 }
@@ -481,6 +481,11 @@ fn text_input(model: &mut Model, key: KeyEvent) {
     match (&mut model.overlay, model.focus) {
         (Some(Overlay::Picker(picker)), _) => match key.code {
             KeyCode::Char(c) if plain => {
+                if picker.list == List::Model
+                    && (c.is_control() || crate::contacts::clean(&c.to_string()).is_empty())
+                {
+                    return;
+                }
                 picker.query.push(c);
                 picker.selected = 0;
             }
@@ -537,6 +542,10 @@ fn text_input(model: &mut Model, key: KeyEvent) {
 pub(crate) fn paste(model: &mut Model, text: &str) {
     match &mut model.overlay {
         Some(Overlay::Picker(picker)) => {
+            if picker.list == List::Model && crate::contacts::clean(text.trim()) != text.trim() {
+                model.notice = Some("Paste one profile/model".into());
+                return;
+            }
             if picker.list == List::Contacts {
                 let input = text.trim();
                 if input.len() > 256 || crate::contacts::clean(input) != input {
@@ -650,7 +659,7 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
         Action::FocusLeft | Action::FocusDown | Action::FocusUp | Action::FocusRight => {
             focus_toward(model, action);
         }
-        Action::OpenPicker | Action::Palette | Action::Contacts => {
+        Action::OpenPicker | Action::Palette | Action::Contacts | Action::SessionModel => {
             show_picker(model, action, data);
         }
         Action::Review => review_request(model, data),
@@ -929,6 +938,7 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
     let Some(draft) = model.draft() else {
         return Vec::new();
     };
+    let selection = draft.selection.clone();
     let text = draft.text.trim().to_owned();
     if text.is_empty() {
         return Vec::new();
@@ -955,22 +965,24 @@ fn send(model: &mut Model, data: &Data) -> Vec<Effect> {
             };
             Effect::Send { thread, command }
         }
-        Screen::Draft { root, starting } => {
-            *starting = Some(text.clone());
-            Effect::Start {
-                root: root.clone(),
-                title: title_from(&text),
-                prompt: text,
-            }
-        }
+        Screen::Draft { root } => Effect::Start {
+            root: root.clone(),
+            selection,
+            title: title_from(&text),
+            prompt: text,
+        },
         Screen::Empty => return Vec::new(),
     };
-    if let Some(key) = match &effect {
-        Effect::Start { root, .. } => Some(DraftKey::New(root.clone())),
-        Effect::Send { thread, .. } => Some(DraftKey::Thread(*thread)),
-        Effect::FetchOutput(_) | Effect::Tool(_) | Effect::NewTab(_) | Effect::Split { .. } => None,
-    } {
-        model.drafts.remove(&key);
+    match &effect {
+        Effect::Start { root, .. } => {
+            if let Some(draft) = model.drafts.remove(&DraftKey::New(root.clone())) {
+                model.pending_starts.insert(root.clone(), draft);
+            }
+        }
+        Effect::Send { thread, .. } => {
+            model.drafts.remove(&DraftKey::Thread(*thread));
+        }
+        _ => {}
     }
     model.scroll = 0;
     vec![effect]
@@ -1038,6 +1050,7 @@ fn show_picker(model: &mut Model, action: Action, data: &Data) {
 
     let list = match action {
         Action::Palette => List::Commands,
+        Action::SessionModel => List::Model,
         Action::Contacts if !model.in_contacts() => List::Contacts,
         _ => List::Sessions,
     };
@@ -1066,6 +1079,26 @@ fn choose_and_run(model: &mut Model, context: Context, data: &Data) -> Vec<Effec
             .map(|r| r.pick)
     {
         match pick {
+            Pick::Model(choice) => {
+                if crate::commands::allowed(model, data, Action::SessionModel)
+                    && let Screen::Draft { root } = &model.screen
+                {
+                    if !choice.is_empty() && choice.parse::<botd_client::SessionModel>().is_err() {
+                        model.notice = Some("Enter profile/model".into());
+                        return vec![];
+                    }
+                    model
+                        .drafts
+                        .entry(DraftKey::New(root.clone()))
+                        .or_default()
+                        .selection = (!choice.is_empty()).then_some(choice);
+                    model.overlay = None;
+                    insert_mode(model);
+                } else {
+                    model.notice = Some("Waiting for a live operator connection".into());
+                }
+                return vec![];
+            }
             Pick::Run(context, action) => {
                 model.overlay = None;
                 if model.command_scope != Some(crate::commands::Scope::current(model, data))
@@ -1249,12 +1282,9 @@ pub(crate) fn open(model: &mut Model, pick: Pick) {
             model.screen = Screen::Thread(id);
             model.focus = Focus::Transcript;
         }
-        Pick::Contact(_) | Pick::Run(..) | Pick::File(..) => {}
+        Pick::Contact(_) | Pick::Model(_) | Pick::Run(..) | Pick::File(..) => {}
         Pick::New(root) => {
-            model.screen = Screen::Draft {
-                root,
-                starting: None,
-            };
+            model.screen = Screen::Draft { root };
             model.focus = Focus::Transcript;
             insert_mode(model);
         }

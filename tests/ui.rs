@@ -346,6 +346,7 @@ fn a_session_starts_from_the_picker_and_streams_its_reply() {
         ui.effects,
         [Effect::Start {
             root: HOME.to_owned(),
+            selection: None,
             title: "say hi".to_owned(),
             prompt: "say hi".to_owned(),
         }]
@@ -2962,7 +2963,9 @@ fn an_unconfirmed_message_never_reenters_the_sendable_draft() {
         }
         assert_eq!(ui.effects.len(), 1);
         ui.send(Event::Failed("unrelated tool error".into()));
-        ui.send(Event::MessageUnconfirmed { starting });
+        ui.send(Event::MessageUnconfirmed {
+            starting: starting.then(|| HOME.to_owned()),
+        });
         assert!(ui.shows("Send unconfirmed"));
         assert!(ui.model.draft().is_none_or(|d| d.text.is_empty()));
         ui.keys("<enter>");
@@ -3166,4 +3169,114 @@ fn a_request_review_closes_when_the_live_request_disappears() {
     assert!(!ui.shows("ls -la"));
     ui.keys("1");
     assert_eq!(ui.effects, [] as [Effect; 0]);
+}
+
+#[test]
+fn a_model_choice_is_separate_from_the_first_message() {
+    let mut ui = Ui::new(52, 18);
+    ui.keys("<enter>check this<c-x>M");
+    assert!(ui.shows("profile/model"), "{}", ui.screen());
+    ui.keys("work/vendor/model<enter>");
+    assert!(ui.shows("work/vendor/model"), "{}", ui.screen());
+    assert!(ui.shows("check this"));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    ui.keys("<enter>");
+    assert!(
+        matches!(&ui.effects[..], [Effect::Start {prompt, selection: Some(selected), ..}] if prompt == "check this" && selected == "work/vendor/model")
+    );
+}
+
+#[test]
+fn a_model_picker_keeps_the_draft_on_invalid_input_and_cancellation() {
+    let mut ui = Ui::new(48, 16);
+    ui.keys("<enter>existing prompt<c-x>Mwork<enter>");
+    assert!(ui.shows("Enter profile/model"), "{}", ui.screen());
+    ui.keys("/model<enter>");
+    assert!(ui.shows("work/model"));
+    ui.keys("<c-x>Mother/choice<esc>");
+    assert!(ui.shows("work/model"));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    ui.keys("<enter>");
+    ui.send(Event::StartFailed {
+        root: HOME.to_owned(),
+        reason: "unavailable profile".into(),
+    });
+    assert_eq!(ui.model.draft().unwrap().text, "existing prompt");
+    assert_eq!(
+        ui.model.focus,
+        botd_tui::Focus::Composer(botd_tui::Mode::Insert)
+    );
+    assert!(ui.shows("work/model"));
+    ui.keys("<c-x>M");
+    ui.tap_text("Use project default");
+    assert!(ui.model.overlay.is_none(), "{}", ui.screen());
+    assert!(ui.shows("project default"));
+    ui.keys("<enter>");
+    assert!(
+        matches!(&ui.effects[..], [Effect::Start { selection: Some(_), .. },
+        Effect::Start { selection: None, prompt, .. }] if prompt == "existing prompt")
+    );
+}
+
+#[test]
+fn a_model_choice_needs_a_live_operator_and_ends_with_its_session() {
+    let mut ui = Ui::new(88, 23);
+    ui.keys("<enter>run<c-x>M");
+    ui.send(Event::Paste("work/selected".into()));
+    let status = ui.status.clone();
+    ui.status = Status::Disconnected {
+        reason: "offline".into(),
+    };
+    ui.keys("<enter>");
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    assert!(ui.model.overlay.is_some());
+    ui.status = status;
+    ui.send(Event::Changed);
+    ui.tap_text("Use for this session");
+    ui.keys("<enter>");
+    assert!(
+        matches!(&ui.effects[..], [Effect::Start {selection: Some(s), ..}] if s == "work/selected")
+    );
+    ui.send(Event::Started {
+        root: HOME.to_owned(),
+        thread: THREAD,
+    });
+    ui.with_session(&running("run"));
+    ui.keys("<c-x>M");
+    assert!(ui.model.overlay.is_none());
+    ui.keys("<c-x>p<enter>");
+    assert!(ui.shows("project default"), "{}", ui.screen());
+}
+
+#[test]
+fn a_late_failure_returns_the_prompt_and_model_to_the_right_project() {
+    let mut ui = Ui::new(98, 30);
+    ui.keys("<enter><c-x>Mwork/first<enter>first draft<enter>");
+    ui.keys("<c-x>p<enter>");
+    assert!(ui.model.draft_key().is_none());
+    ui.keys("<enter>");
+    assert_eq!(ui.effects.len(), 1);
+    ui.keys("<c-x>p/tmp/second<enter><c-x>Mtest/second<enter>second draft");
+    ui.send(Event::StartFailed {
+        root: HOME.to_owned(),
+        reason: "unavailable".into(),
+    });
+    assert_eq!(ui.model.draft().unwrap().text, "second draft");
+    assert!(ui.shows("test/second"), "{}", ui.screen());
+    ui.keys("<c-x>p<enter>");
+    assert_eq!(ui.model.draft().unwrap().text, "first draft");
+    assert!(ui.shows("work/first"));
+}
+
+#[test]
+fn a_long_model_shows_the_ending_but_sends_the_whole_choice() {
+    let mut ui = Ui::new(44, 19);
+    ui.keys("<enter>message<c-x>M");
+    let name = format!("work/{}-large", "vendor/".repeat(10));
+    ui.send(Event::Paste(name.clone()));
+    assert!(ui.shows("-large"), "{}", ui.screen());
+    ui.keys("<enter><enter>");
+    assert!(
+        matches!(&ui.effects[..], [Effect::Start {selection: Some(selected), ..}] if *selected == name)
+    );
 }

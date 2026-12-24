@@ -401,6 +401,7 @@ pub enum Pick {
     Contact(Option<crate::contacts::Target>),
     Thread(ThreadId),
     New(String),
+    Model(String),
     /// A command of the palette: an action of the table, in its context.
     Run(Context, Action),
     /// A file to open in a tool, relative to the thread's folder.
@@ -418,6 +419,20 @@ pub struct PickerRow {
 /// in each other project, and one in a folder typed as the query.
 pub fn picker_rows(model: &Model, data: &Data) -> Vec<PickerRow> {
     match &model.overlay {
+        Some(Overlay::Picker(p)) if p.list == List::Model => {
+            let label = if p.query.is_empty() {
+                "Use project default"
+            } else if p.query.parse::<botd_client::SessionModel>().is_ok() {
+                "Use for this session"
+            } else {
+                "Enter profile/model"
+            };
+            vec![PickerRow {
+                label: label.into(),
+                detail: "Esc cancels".into(),
+                pick: Pick::Model(p.query.clone()),
+            }]
+        }
         Some(Overlay::Picker(p)) if p.list == List::Contacts => {
             crate::contacts::rows(model, data, &p.query)
         }
@@ -560,9 +575,26 @@ pub fn transcript_lines(model: &Model, data: &Data, width: u16) -> Vec<Line<'sta
             Line::styled("Press p or space, or tap sessions below,", dim()),
             Line::styled("to start or switch to one.", dim()),
         ],
-        Screen::Draft { root, starting } => {
+        Screen::Draft { root } => {
+            let starting = model.pending_starts.get(root);
             let mut lines = vec![Line::styled(format!("A new session in {root}."), dim())];
-            match starting {
+            let choice = starting
+                .or_else(|| model.draft())
+                .and_then(|d| d.selection.as_deref())
+                .unwrap_or("project default");
+            let hint = if starting.is_none()
+                && crate::commands::allowed(model, data, Action::SessionModel)
+            {
+                " · Ctrl+X M"
+            } else {
+                ""
+            };
+            for row in
+                transcript::wrap(&format!("Model: {choice}{hint}"), usize::from(width.max(1)))
+            {
+                lines.push(Line::styled(row, theme::accent()));
+            }
+            match starting.map(|d| d.text.trim()) {
                 Some(prompt) => {
                     lines.push(Line::default());
                     for (n, row) in transcript::wrap(prompt, usize::from(width.saturating_sub(2)))
@@ -759,7 +791,7 @@ fn heading(model: &Model, data: &Data) -> (String, String, String, Style) {
     let shell = data.shell();
     let (title, project) = match &model.screen {
         Screen::Empty => ("botui".to_owned(), String::new()),
-        Screen::Draft { root, .. } => ("New session".to_owned(), folder_name(root)),
+        Screen::Draft { root } => ("New session".to_owned(), folder_name(root)),
         Screen::Thread(id) => {
             let summary = shell.and_then(|s| s.thread(*id));
             let title = match (
@@ -1177,6 +1209,24 @@ fn bar(frame: &mut Frame, model: &Model, data: &Data, layout: &Layout) {
     }
 }
 
+// Picker input is append-only. Keep the cursor and the part being
+// edited visible even for a long profile or provider-qualified model.
+fn query_tail(text: &str, width: u16) -> String {
+    if text_width(text) <= width {
+        return text.into();
+    }
+    let mut room = usize::from(width.saturating_sub(1));
+    let mut start = text.len();
+    for (at, c) in text.char_indices().rev() {
+        let Some(remaining) = room.checked_sub(c.width().unwrap_or(0)) else {
+            break;
+        };
+        start = at;
+        room = remaining;
+    }
+    format!("…{}", &text[start..])
+}
+
 fn picker_box(
     frame: &mut Frame,
     model: &Model,
@@ -1199,19 +1249,24 @@ fn picker_box(
                 }
                 List::Contacts => " Contacts · bot@server ",
                 List::Commands => " Commands ",
+                List::Model => " Model · profile/model ",
                 List::Files(ToolKind::Browser) => " Links ",
                 List::Files(_) => " Files ",
             },
             theme::accent().add_modifier(ratatui::style::Modifier::BOLD),
         ));
     frame.render_widget(block, area);
+    let query_area = Rect::new(area.x + 1, area.y + 1, area.width.saturating_sub(2), 1);
+    let visible = query_tail(&picker.query, query_area.width.saturating_sub(3));
+    let cursor_x = query_area
+        .x
+        .saturating_add(2)
+        .saturating_add(text_width(&visible));
     let query = Line::from(vec![
         Span::styled(prompt_mark(model), theme::user()),
-        Span::raw(picker.query.clone()),
+        Span::raw(visible),
     ]);
-    let query_area = Rect::new(area.x + 1, area.y + 1, area.width.saturating_sub(2), 1);
     frame.render_widget(Paragraph::new(query), query_area);
-    let cursor_x = query_area.x + 2 + text_width(&picker.query);
     frame.set_cursor_position(Position::new(
         cursor_x.min(query_area.right().saturating_sub(1)),
         query_area.y,
