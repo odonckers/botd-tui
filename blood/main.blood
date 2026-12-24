@@ -75,6 +75,7 @@ pub fn main() -> u8 {
       .Help => { std.sys.Stdio.eprintln(usage); 0 },
       .Invalid => { std.sys.Stdio.eprintln(usage); 2 },
       .Live => {
+        if !cmd.thread.is_empty() { return attach(cmd) }
         std.sys.Stdio.eprintln("Error: live client unavailable. Use botui with the same arguments.")
         1
       },

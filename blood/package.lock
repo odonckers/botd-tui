@@ -9,6 +9,14 @@ Lock {
       path: "pkg/ansi"
     }
     LockedDep {
+      name: "botlib"
+      url: "https://github.com/odonckers/botlib.git"
+      version: "0.1.0"
+      commit: "5e7ce47fd5d4aed1604d1be20c61148d8daa2156"
+      hash: "blake3:f82c5d8802bf159e4e570663908df80aa4f1e7f9987bfe2c195a5f0f09ca1bbd"
+      path: "blood"
+    }
+    LockedDep {
       name: "fuzzy"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"

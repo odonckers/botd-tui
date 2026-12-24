@@ -1,0 +1,137 @@
+namespace pulse
+
+struct Live {
+  client: botlib.client.Client,
+  editor: tui.TextInputState,
+  epoch: u64 = 0,
+  active: bool = true,
+  review: bool = false,
+  choice: u64 = 0,
+  width: u16 = 0,
+  height: u16 = 0,
+  notice: str = "",
+}
+
+fn live(id: str) -> Live {
+  Live { client: botlib.client.open(id), editor: tui.TextInputState.single_line() }
+}
+
+fn writable(s: Live) -> bool {
+  s.active && s.client.live && s.client.epoch == s.epoch && s.client.host.role == "operator"
+    && s.client.inflight.is_empty() && s.client.unknown.is_empty() && s.width >= 34 && s.height >= 10
+}
+
+fn turn_id(c: botlib.client.Client) -> str {
+  let queued = ""
+  for t in c.turns {
+    if !t.interrupted {
+      if t.phase == "running" || t.phase == "starting" { return t.id.clone() }
+      if t.phase == "queued" && queued.is_empty() { queued = t.id.clone() }
+    }
+  }
+  queued
+}
+
+fn clean(text: str) -> str {
+  let b = std.bytes.Bytes.new()
+  terminal.push_sanitized(mut b, text, false)
+  std.bytes.Bytes.into_str_lossy(move b)
+}
+
+fn line(item: botlib.client.Item, mut v: tui.View<Intent>) {
+  let label = if item.kind == "user_message" { "You" } else { clean(item.kind) }
+  v.text("${label}  ${clean(item.text)}", .{ width: .Fill, cut: .Left })
+}
+
+fn activity(c: botlib.client.Client, mut v: tui.View<Intent>) {
+  let id = turn_id(c)
+  if id.is_empty() { v.text("Task  Idle") }
+  for t in c.turns {
+    if t.id == id { v.text("Task  ${clean(t.phase)}", .{ bold: true }) }
+  }
+  let i = c.items.len()
+  while i > 0 {
+    i -= 1
+    let item = c.items[i]
+    if item.kind == "command" || item.kind == "tool" {
+      v.text("Tool  ${clean(item.text)}")
+      return
+    }
+  }
+}
+
+fn thread(mut s: Live, mut v: tui.View<Intent>) {
+  let width = v.width()
+  let height = v.height()
+  if width != s.width || height != s.height || s.epoch != s.client.epoch {
+    s.choice = 0
+    s.review = false
+  }
+  s.width = width
+  s.height = height
+  s.epoch = s.client.epoch
+  if width < 34 || height < 10 {
+    v.text("Resize to 34x10   ^Q quit")
+    return
+  }
+  if !s.client.live {
+    v.text("Pulse  Connecting   ^Q quit")
+    return
+  }
+  let wide = width >= 80
+  let ink = tui.Color.hex(0xFF6577)
+  let paper = tui.Color.hex(0x101316)
+  v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
+    v.rich(.{ width: .Fill }) { mut v =>
+      v.span("[|", .{ bold: true })
+      v.span("_", .{ foreground: tui.Color.hex(0xDC1F3A), bold: true })
+      v.span(" Pulse / ${clean(s.client.host.server)} / ${s.client.thread}", .{ foreground: ink, bold: true })
+    }
+    v.text(clean(s.client.title), .{ bold: true })
+    v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+      v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
+        let count = s.client.items.len() + s.client.streaming.len()
+        let limit = height.to_u64() - 9
+        let start = if count > limit { count - limit } else { 0u64 }
+        for i in start..count {
+          if i < s.client.items.len() { line(s.client.items[i], mut v) }
+          else { line(s.client.streaming[i - s.client.items.len()], mut v) }
+        }
+      }
+      if wide {
+        v.col(tui.Box { width: .fixed(26) }) { mut v => activity(s.client, mut v) }
+      }
+    }
+    if !wide { activity(s.client, mut v) }
+    if !s.client.pending.is_empty() {
+      v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
+    }
+    if !s.client.error.is_empty() { v.text("Error: ${clean(s.client.error)}", .{ foreground: ink }) }
+    else if !s.client.inflight.is_empty() { v.text("Awaiting botd") }
+    else if !s.notice.is_empty() { v.text(s.notice) }
+    else { v.text(clean(s.client.result)) }
+    if s.review && !s.client.pending.is_empty() {
+      let opts = s.client.pending[0].options
+      if s.choice == 0 {
+        v.text("1  ${clean(opts[0].label)}", .{ bold: true })
+        if opts.len() > 1 { v.text("2  ${clean(opts[1].label)}", .{ bold: true }) }
+      } else {
+        v.text("Confirm  ${clean(opts[s.choice - 1].label)}", .{ reverse: true })
+      }
+      v.text("Enter confirms   Esc back")
+    } else {
+      tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper })
+      v.text("Enter send Tab review ^K stop ^Q quit")
+    }
+  }
+}
+
+fn reviewable(p: botlib.client.Pending, width: u16) -> bool {
+  if p.options.is_empty() || p.options.len() > 2 || p.summary.trim().is_empty()
+    || terminal.has_term_hazard(p.summary) || p.summary.len() + 11 > width.to_u64() { return false }
+  for option in p.options {
+    if option.label.trim().is_empty() || terminal.has_term_hazard(option.label)
+      || option.label.len() + 11 > width.to_u64() { return false }
+  }
+  p.options.len() == 1 || p.options[0].label != p.options[1].label
+}

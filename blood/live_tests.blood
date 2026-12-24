@@ -1,0 +1,45 @@
+namespace pulse
+
+test "disconnected views hide stale thread data and reject input" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.title = "stale"
+  let app = tui.TestApp.new<Intent>(90, 16)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !app.contains("stale")
+  assert app.contains("Connecting")
+  assert !writable(s)
+}
+
+test "the live renderer shows labels and discards a stale selection" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.host.role = "operator"
+  s.client.pending.push(botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [
+      botlib.client.Choice { id: "yes", label: "Allow once" },
+      botlib.client.Choice { id: "no", label: "Reject once" },
+    ],
+  })
+  let app = tui.TestApp.new<Intent>(90, 16)
+  app.draw { mut v => thread(mut s, mut v) }
+  s.review = true
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Inspect fixture")
+  assert app.contains("1  Allow once") && app.contains("2  Reject once")
+  s.choice = 1
+  s.client.epoch += 1
+  assert !writable(s)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !app.contains("Confirm")
+  assert s.choice == 0
+}
+
+test "review never offers a clipped choice" {
+  let p = botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [botlib.client.Choice { id: "choice", label: "Allow changes to the entire folder" }],
+  }
+  assert !reviewable(p, 34)
+  assert reviewable(p, 90)
+}
