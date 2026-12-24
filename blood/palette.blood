@@ -1,0 +1,34 @@
+namespace pulse
+
+@derive(Copy)
+struct Palette {
+  paper: tui.Color = tui.Color.default(),
+  normal: tui.Color = tui.Color.default(),
+  accent: tui.Color = tui.Color.default(),
+  ink: tui.Color = tui.Color.default(),
+}
+
+fn palette(theme: tui.Theme) -> Palette {
+  if theme.depth == terminal.ColorDepth.Mono || theme.depth == terminal.ColorDepth.C16 {
+    return Palette {}
+  }
+  let accent = tui.Color.hex(0xDC1F3A)
+  if theme.mode is .Light {
+    return Palette {
+      paper: tui.Color.hex(0xFFFFFF), normal: tui.Color.hex(0x101316),
+      accent, ink: accent,
+    }
+  }
+  Palette {
+    paper: tui.Color.hex(0x101316), normal: tui.Color.hex(0xF2F1EB),
+    accent, ink: tui.Color.hex(0xFF6577),
+  }
+}
+
+fn masthead(target: str, colors: Palette, mut v: tui.View<Intent>) {
+  v.rich(.{ width: .Fill }) { mut v =>
+    v.span("[|", .{ foreground: colors.normal, bold: true })
+    v.span("_", .{ foreground: colors.accent, bold: true })
+    v.span(" Pulse / ${target}", .{ foreground: colors.ink, bold: true })
+  }
+}

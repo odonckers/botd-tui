@@ -84,7 +84,7 @@ In the Pulse build directory, run `./pulse --host nas attach chief` before provi
 
 Only short summaries with one or two distinct visible option labels can be answered. Use BotUI for more options, full details or older messages. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
 
-At 80 columns tasks move right. Below 34×10 only resize and quit are available. The eye and underline form the terminal mark. On #101316 the #FF6577 small text contrast is 6.55:1 and the #DC1F3A accent is 3.82:1. On white the accent is 4.88:1. Use `NO_COLOR=1` for terminal defaults. Review uses reverse video, labels and a separate confirmation. Kitty key-release reporting stays off. See the monochrome request and error snapshot in `workspace_tests.blood`.
+At 80 columns tasks move right. Below 34×10 only resize and quit are available. The eye and underline form the terminal mark. On #101316 the #FF6577 small text contrast is 6.55:1 and the #DC1F3A accent is 3.82:1. On white the accent is 4.88:1. Both views start dark and follow terminal background reports. A light report switches to white, #101316 body text and #DC1F3A labels and accents. Monochrome and 16-color views leave the accent to the terminal palette. Use `NO_COLOR=1` for terminal defaults. Review uses reverse video, labels and a separate confirmation. Kitty key-release reporting stays off. See the monochrome request and error snapshot in `workspace_tests.blood`.
 
 ## Ownership and recovery
 
@@ -116,7 +116,7 @@ The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in a
 
 - Exercise live revocation, a committed change with a lost reply and queued cancellation on a disposable host. The Linux trials cover loopback SSH, host-key rejection and a bridge killed while awaiting a reply. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
 - In Rex, exercise the Rust harness and Heme separately. With approval required, run `botd new --project "$PWD" --model heme/default "probe"`. Attach the returned session UUID, compare the request with a second client, answer once, interrupt during streaming and reopen with `botui attach --session "$SESSION_ID"`. Verify the same history. Keep the Rust fallback through independent qualification.
-- Compare the one-color mark at 16 px against approved artwork. Check light and low-color palettes, cursor and selection on actual terminals. Linux PTY checks alone cannot qualify other platforms.
+- The Linux PTY asserts the dark truecolor bytes, a light OSC 11 response, NO_COLOR and limited-color fallback, cursor visibility, reverse-video selection and a clean next shell line. Check actual display contrast with customized terminal palettes. The terminal text mark is a fallback. There is no approved one-color 16 px asset in this checkout, so artwork comparison remains open.
 
 ## Package checks
 

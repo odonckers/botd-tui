@@ -22,7 +22,6 @@ struct Workspace {
   rows: u16 = 0,
   cancelled: bool = false,
   notice: str = "",
-  mono: bool = false,
   active: bool = true,
   small: bool = false,
 }
@@ -92,20 +91,16 @@ fn draw(mut s: Workspace, mut v: tui.View<Intent>) {
   let wide = width >= 80
   let short = height < 10 || width < 34
   s.small = short
-  let ink = if s.mono { tui.Color.default() } else { tui.Color.hex(0xFF6577) }
-  let accent = if s.mono { tui.Color.default() } else { tui.Color.hex(0xDC1F3A) }
-  let paper = if s.mono { tui.Color.default() } else { tui.Color.hex(0x101316) }
-  let normal = if s.mono { tui.Color.default() } else { tui.Color.hex(0xF2F1EB) }
+  let colors = palette(v.theme())
+  let paper = colors.paper
+  let ink = colors.ink
+  let normal = colors.normal
   v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
     if short {
       v.text("Resize to 34x10", .{ bold: true })
       v.text("Ctrl-Q quit")
     } else {
-      v.rich(.{ width: .Fill }) { mut v =>
-        v.span("[|", .{ foreground: normal, bold: true })
-        v.span("_", .{ foreground: accent, bold: true })
-        v.span(" Pulse / ${s.thread.title}   FIXTURE", .{ foreground: ink, bold: true })
-      }
+      masthead("${s.thread.title}   FIXTURE", colors, mut v)
       v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
         v.col(tui.Box { width: .Fill, height: .Fill, justify: .Center }) { mut v =>
           v.text("You    ${s.thread.prompt}", .{ foreground: normal })

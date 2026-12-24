@@ -30,7 +30,6 @@ test "submit once and keep cancellation separate" {
 
 test "monochrome request and error snapshot" {
   let s = fixture()
-  s.mono = true
   s.notice = "Error: access revoked"
   let app = tui.TestApp.new_mono<Intent>(40, 12)
   app.draw { mut v => draw(mut s, mut v) }

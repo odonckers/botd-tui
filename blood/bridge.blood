@@ -78,6 +78,7 @@ fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
   if !h.is_tty() { return false }
   let size = h.size()
   let rt = tui.Runtime.new<Intent>(size.ws_col, size.ws_row, ui.tokens.Theme.Dark, terminal.caps_from_env(), cfg)
+  rt.set_ground_follow(true)
   let wake = terminal.WakeChannel.open()
   defer terminal.WakeChannel.close(move wake)
   let scratch: [u8; 4096] = [0; 4096]

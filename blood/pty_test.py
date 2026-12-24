@@ -2,6 +2,7 @@
 import fcntl
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import struct
@@ -32,13 +33,20 @@ def exercise(env, choice, expected, quit_key):
     proc = subprocess.Popen(["pulse", "--fixture"], env=env, stdin=slave,
                             stdout=slave, stderr=slave, start_new_session=True)
     try:
-        frame = read(master, b"Request")
-        assert b"FIXTURE" in frame and b"Task" in frame, frame
+        frame = read(master, b"\x1b[?25h")
+        assert b"FIXTURE" in frame and b"Task" in frame and b"Request" in frame, frame
         assert b"\x1b[?u" not in frame and b"\x1b[>31u" not in frame
         if "NO_COLOR" in env:
             assert b"38;2;" not in frame and b"48;2;" not in frame
+        elif env.get("COLORTERM") != "truecolor":
+            assert b"38;2;" not in frame and b"48;2;" not in frame
         else:
+            assert b"48;2;16;19;22" in frame
             assert b"38;2;255;101;119" in frame and b"38;2;220;31;58" in frame
+            os.write(master, b"\x1b]11;rgb:ffff/ffff/ffff\x1b\\")
+            light = read(master, b"Request")
+            assert b"48;2;255;255;255" in light and b"38;2;220;31;58" in light, light
+            assert b"38;2;255;101;119" not in light, light
         resize(slave, 12, 38)
         proc.send_signal(signal.SIGWINCH)
         read(master, b"Tool")
@@ -47,7 +55,8 @@ def exercise(env, choice, expected, quit_key):
         os.write(master, b"\r")
         read(master, b"submitted")
         os.write(master, b"\t" + choice)
-        read(master, b"confirms")
+        selection = read(master, b"confirms")
+        assert re.search(rb"\x1b\[(?:[0-9]+;)*7[;m]", selection), selection
         os.write(master, b"\r")
         read(master, expected)
         os.write(master, b"\x0b")
@@ -84,4 +93,5 @@ if __name__ == "__main__":
             assert result.returncode == code and label in result.stderr, result
         exercise(env, b"a", b"approved", b"\x11")
         exercise(dict(env, NO_COLOR="1"), b"d", b"denied", b"\x03")
+        exercise(dict(env, TERM="vt100", COLORTERM=""), b"a", b"approved", b"\x11")
         print("Pulse CLI and native PTY preview passed")

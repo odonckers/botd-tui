@@ -179,15 +179,12 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     .Some(t) => "${clean(t.route)} / ${clean(t.name)}",
     .None => "${clean(s.client.host.server)} / ${s.client.thread}",
   }
-  let ink = tui.Color.hex(0xFF6577)
-  let paper = tui.Color.hex(0x101316)
-  let normal = tui.Color.hex(0xF2F1EB)
+  let colors = palette(v.theme())
+  let paper = colors.paper
+  let ink = colors.ink
+  let normal = colors.normal
   v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
-    v.rich(.{ width: .Fill }) { mut v =>
-      v.span("[|", .{ bold: true })
-      v.span("_", .{ foreground: tui.Color.hex(0xDC1F3A), bold: true })
-      v.span(" Pulse / ${target}", .{ foreground: ink, bold: true })
-    }
+    masthead(target, colors, mut v)
     v.text(clean(s.client.title), .{ bold: true })
     v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
       v.col(tui.Box { width: .Fill, height: .Fill, clip: true }) { mut v =>
