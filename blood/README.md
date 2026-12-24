@@ -19,7 +19,7 @@ python3 -B socket_test.py
 ./pulse --fixture
 ```
 
-The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/912d69bda704a868de87102ac24e81aeb1ff1899/blood). Terminal and tui receive environment and FFI access. Botlib has FFI access for peer checks and socket I/O. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/5b728f38171bedb7a7a38d5408e177248924e066/blood). Terminal and tui receive environment and FFI access. Botlib has FFI access for peer checks and socket I/O. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
 ## Select a conversation
 
@@ -135,10 +135,6 @@ TMPDIR=/tmp PATH="$tools/bin:$(brew --prefix postgresql@17)/bin:$PATH" python3 -
 ```
 
 The Mac run omits the Linux pidfd fault injections. Check the terminal result and retain any failure logs. The automated test uses a private home and a synthetic peer.
-
-### Daemon capabilities
-
-Bare Pulse requires an operator hello, `subscribe_management` and a thread subscription. The selected endpoint must support these operations. An `unknown_method` reply means a requested operation is missing. Check the build on that route. The version number alone does not identify supported methods.
 
 ## Live Linux test
 
