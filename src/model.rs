@@ -50,6 +50,15 @@ pub enum Mode {
 /// What floats over the panes, taking keys first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
+    /// Review an agent approval against the same live shell and connection.
+    Approval {
+        thread: ThreadId,
+        decision: DecisionId,
+        status: Status,
+        fingerprint: [u8; 32],
+        scroll: usize,
+        choice: Option<bool>,
+    },
     /// Read the current request from its live mirror. Never cache its text.
     Review {
         thread: ThreadId,
@@ -208,6 +217,7 @@ pub struct Model {
     /// The open request last seen, so a new one can take focus once.
     pub seen_request: Option<RequestId>,
     /// Keep a submitted approval locked across navigation and reconnects.
+    pub(crate) decisions: HashMap<(ThreadId, DecisionId), Submission>,
     pub(crate) submissions: HashMap<(ThreadId, RequestId), Submission>,
     /// The agent's question the composer answers, chosen in the task
     /// pane. The next message sent on its thread is the answer.
@@ -273,6 +283,7 @@ impl Model {
             seen_contacts: Vec::new(),
             size,
             seen_request: None,
+            decisions: HashMap::new(),
             submissions: HashMap::new(),
             notice: None,
             notification: None,
@@ -333,6 +344,12 @@ pub enum Event {
         root: String,
         reason: String,
     },
+    DecisionFailed {
+        thread: ThreadId,
+        decision: DecisionId,
+        unknown: bool,
+        reason: String,
+    },
     AnswerFailed {
         thread: ThreadId,
         request: RequestId,
@@ -340,6 +357,7 @@ pub enum Event {
         reason: String,
     },
     ContactLost {
+        decision: Option<DecisionId>,
         request: Option<RequestId>,
         thread: ThreadId,
         reason: String,

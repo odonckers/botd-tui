@@ -3280,3 +3280,170 @@ fn a_long_model_shows_the_ending_but_sends_the_whole_choice() {
         matches!(&ui.effects[..], [Effect::Start {selection: Some(selected), ..}] if *selected == name)
     );
 }
+
+fn agent_approval(width: u16) -> Ui {
+    use botd_client::domain::{Gate, GatedTool, Hops};
+    let mut ui = Ui::new(width, 24);
+    ui.with_session(&running("say hi"));
+    let gate = Gate {
+        tool: GatedTool::StartWorker,
+        arguments: serde_json::json!({"prompt":"review"}),
+        hops: Hops::ZERO,
+    };
+    let text = format!("Worker for chief\n{}\nEnd of prompt", "text\n".repeat(50));
+    let mut decision = raised(3, THREAD, DecisionKind::Approval { gate }, &text, 123);
+    decision.options = vec!["approve".into(), "deny".into()];
+    ui.shell
+        .mirror
+        .as_mut()
+        .unwrap()
+        .shell
+        .agent_decisions
+        .push(decision);
+    ui.keys("<down><enter><c-x>l<enter>");
+    ui
+}
+
+fn agent_choice(option: &str) -> Effect {
+    Effect::Send {
+        thread: THREAD,
+        command: Command::Decide {
+            decision: DecisionId::from_u128(3),
+            answer: DecisionAnswer::Choose {
+                option: option.into(),
+            },
+        },
+    }
+}
+
+#[test]
+fn agent_approval_at_phone_width_reviews_the_whole_step_and_confirms_once() {
+    let mut ui = agent_approval(40);
+    assert!(
+        ui.shows("start_worker") && ui.shows("Worker for chief"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("1<enter>G");
+    assert!(ui.shows("End of prompt"), "{}", ui.screen());
+    ui.keys("gga");
+    assert!(
+        ui.shows("Approve?") && ui.shows("Worker for chief"),
+        "{}",
+        ui.screen()
+    );
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    ui.send(Event::Key(KeyEvent::new_with_kind(
+        KeyCode::Enter,
+        KeyModifiers::NONE,
+        KeyEventKind::Repeat,
+    )));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    ui.keys("<enter>a<enter>");
+    assert_eq!(ui.effects, [agent_choice("approve")]);
+    ui.send(Event::DecisionFailed {
+        thread: THREAD,
+        decision: DecisionId::from_u128(3),
+        unknown: true,
+        reason: "uncertain".into(),
+    });
+    ui.keys("<esc><c-x>l<enter>d<enter>");
+    assert!(ui.shows("Unconfirmed"), "{}", ui.screen());
+    assert_eq!(ui.effects, [agent_choice("approve")]);
+}
+
+#[test]
+fn agent_approval_accepts_a_tapped_denial_and_unlocks_after_definite_failure() {
+    let mut ui = agent_approval(110);
+    ui.tap_text("deny");
+    assert!(ui.shows("Deny?"), "{}", ui.screen());
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+    ui.tap_text("confirm");
+    assert_eq!(ui.effects, [agent_choice("deny")]);
+    ui.send(Event::DecisionFailed {
+        thread: THREAD,
+        decision: DecisionId::from_u128(3),
+        unknown: false,
+        reason: "rejected".into(),
+    });
+    ui.keys("<enter>");
+    assert_eq!(ui.effects, [agent_choice("deny")]);
+    ui.keys("d<enter>");
+    assert_eq!(ui.effects, [agent_choice("deny"), agent_choice("deny")]);
+}
+
+#[test]
+fn agent_approval_closes_on_changed_question_disconnect_role_or_removal() {
+    for change in 0..4 {
+        let mut ui = agent_approval(100);
+        ui.keys("a");
+        assert!(ui.shows("Approve?"));
+        let decisions = &mut ui.shell.mirror.as_mut().unwrap().shell.agent_decisions;
+        match change {
+            0 => decisions[0].question.push_str("other"),
+            1 => ui.shell.sync = SyncState::Stale,
+            2 => {
+                if let Status::Connected { role, .. } = &mut ui.status {
+                    *role = Role::Observer;
+                }
+            }
+            _ => decisions.clear(),
+        }
+        ui.keys("<enter>");
+        assert!(ui.model.overlay.is_none());
+        assert_eq!(ui.effects, Vec::<Effect>::new());
+    }
+}
+
+#[test]
+fn agent_approval_is_read_only_for_an_observer() {
+    let mut ui = agent_approval(100);
+    ui.keys("<esc>");
+    if let Status::Connected { role, .. } = &mut ui.status {
+        *role = Role::Observer;
+    }
+    ui.keys("<c-x>l<enter>Ga<enter>d<enter>");
+    assert!(
+        ui.shows("Read only") && ui.shows("End of prompt"),
+        "{}",
+        ui.screen()
+    );
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+}
+
+#[test]
+fn agent_approval_resize_clears_selection_and_tiny_views_cannot_confirm() {
+    let mut ui = agent_approval(110);
+    ui.keys("Ga");
+    ui.send(Event::Resize(40, 24));
+    ui.keys("<enter>");
+    assert!(
+        ui.shows("Worker for chief") && !ui.shows("Approve?"),
+        "{}",
+        ui.screen()
+    );
+    ui.send(Event::Resize(20, 3));
+    ui.keys("a<enter>d<enter>");
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+}
+
+#[test]
+fn agent_approval_rejects_changed_arguments_and_unknown_tools() {
+    let mut ui = agent_approval(100);
+    ui.keys("a");
+    let decision = &mut ui.shell.mirror.as_mut().unwrap().shell.agent_decisions[0];
+    let DecisionKind::Approval { gate } = &mut decision.kind else {
+        panic!()
+    };
+    gate.arguments = serde_json::json!({"prompt":"other"});
+    ui.keys("<enter>");
+    assert!(ui.model.overlay.is_none());
+    let decision = &mut ui.shell.mirror.as_mut().unwrap().shell.agent_decisions[0];
+    let DecisionKind::Approval { gate } = &mut decision.kind else {
+        panic!()
+    };
+    gate.tool = botd_client::domain::GatedTool::Unknown;
+    ui.keys("<c-x>l<enter>a<enter>");
+    assert!(ui.shows("Read only"));
+    assert_eq!(ui.effects, Vec::<Effect>::new());
+}

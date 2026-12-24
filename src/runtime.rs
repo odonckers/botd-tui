@@ -292,6 +292,9 @@ async fn interact(
         changed_connection |= status.has_changed().unwrap_or(true);
         let latest = status.borrow_and_update().clone();
         if changed_connection || latest != connection {
+            if matches!(model.overlay, Some(crate::Overlay::Approval { .. })) {
+                model.overlay = None;
+            }
             picker.reset(&mut model);
         }
         if matches!(event, Event::Resize(..)) || latest != connection {
@@ -845,6 +848,77 @@ fn wire_command(command: Command) -> (&'static str, ThreadCommand) {
     }
 }
 
+fn send_command(dispatch: &Dispatch, thread: ThreadId, command: Command) {
+    let client = dispatch.client.clone();
+    let events = dispatch.events.clone();
+    let connection = dispatch.connection.clone();
+
+    let opened = dispatch.opened.cloned();
+    tokio::spawn(async move {
+        let decision = match &command {
+            Command::Decide { decision, .. } => Some(*decision),
+            _ => None,
+        };
+        let request = match &command {
+            Command::Answer { request, .. } => Some(*request),
+            _ => None,
+        };
+        let unsent = match &command {
+            Command::Message(text) => Some(text.clone()),
+            _ => None,
+        };
+        if let Some(opened) = opened
+            && let Err(reason) = directory::verify(&client, &opened, thread).await
+        {
+            let _ = events.send(Event::ContactLost {
+                decision,
+                request,
+                thread,
+                reason: reason.to_owned(),
+                text: unsent,
+            });
+            return;
+        }
+        if connection.has_changed().unwrap_or(true) {
+            let _ = events.send(Event::ContactLost {
+                decision,
+                request,
+                thread,
+                reason: "connection changed before sending".into(),
+                text: unsent,
+            });
+            return;
+        }
+        let (what, command) = wire_command(command);
+        let outcome = client.thread_command(thread, command_id(), command).await;
+        let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
+        if let Err(reason) = accepted(what, outcome) {
+            let event = match unsent {
+                Some(_) if unknown => Event::MessageUnconfirmed { starting: None },
+                Some(text) => Event::Unsent {
+                    thread,
+                    text,
+                    reason,
+                },
+                None if let Some(decision) = decision => Event::DecisionFailed {
+                    thread,
+                    decision,
+                    unknown,
+                    reason,
+                },
+                None if let Some(request) = request => Event::AnswerFailed {
+                    thread,
+                    request,
+                    unknown,
+                    reason,
+                },
+                None => Event::Failed(reason),
+            };
+            let _ = events.send(event);
+        }
+    });
+}
+
 /// Performs one effect in the background, reporting back as an event.
 fn perform(effect: Effect, dispatch: &Dispatch) {
     let client = dispatch.client.clone();
@@ -864,60 +938,7 @@ fn perform(effect: Effect, dispatch: &Dispatch) {
                 let _ = events.send(Event::Output(request, body));
             });
         }
-        Effect::Send { thread, command } => {
-            let opened = dispatch.opened.cloned();
-            tokio::spawn(async move {
-                let request = match &command {
-                    Command::Answer { request, .. } => Some(*request),
-                    _ => None,
-                };
-                let unsent = match &command {
-                    Command::Message(text) => Some(text.clone()),
-                    _ => None,
-                };
-                if let Some(opened) = opened
-                    && let Err(reason) = directory::verify(&client, &opened, thread).await
-                {
-                    let _ = events.send(Event::ContactLost {
-                        request,
-                        thread,
-                        reason: reason.to_owned(),
-                        text: unsent,
-                    });
-                    return;
-                }
-                if connection.has_changed().unwrap_or(true) {
-                    let _ = events.send(Event::ContactLost {
-                        request,
-                        thread,
-                        reason: "connection changed before sending".into(),
-                        text: unsent,
-                    });
-                    return;
-                }
-                let (what, command) = wire_command(command);
-                let outcome = client.thread_command(thread, command_id(), command).await;
-                let unknown = matches!(outcome, Err(CommandError::OutcomeUnknown));
-                if let Err(reason) = accepted(what, outcome) {
-                    let event = match unsent {
-                        Some(_) if unknown => Event::MessageUnconfirmed { starting: None },
-                        Some(text) => Event::Unsent {
-                            thread,
-                            text,
-                            reason,
-                        },
-                        None if let Some(request) = request => Event::AnswerFailed {
-                            thread,
-                            request,
-                            unknown,
-                            reason,
-                        },
-                        None => Event::Failed(reason),
-                    };
-                    let _ = events.send(event);
-                }
-            });
-        }
+        Effect::Send { thread, command } => send_command(dispatch, thread, command),
         Effect::Start {
             root,
             selection,

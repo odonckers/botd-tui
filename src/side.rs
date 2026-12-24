@@ -76,8 +76,7 @@ impl Queued<'_> {
             Self::Request(_) => format!("! {}", thread()),
             Self::Agent(d) => match d.kind {
                 DecisionKind::Question => format!("? {}", d.question),
-                // The composer answers questions only: an approval of a
-                // held step is answered with `bot decide`.
+                // Approval has a separate review and confirmation.
                 DecisionKind::Approval { .. } => format!("! {}", d.question),
                 DecisionKind::Attention { cause } => format!("! {}", attention(cause)),
             },

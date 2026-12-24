@@ -299,6 +299,11 @@ fn all_entries(model: &Model, data: &Data) -> Vec<BarEntry> {
     for context in &live {
         for spec in ACTIONS.iter().filter(|s| s.context == *context) {
             let Some(label) = spec.bar else { continue };
+            if *context == Context::Approval
+                && !crate::approval::available(model, data, spec.action)
+            {
+                continue;
+            }
             let label = if spec.action == Action::Contacts && model.in_contacts() {
                 "sessions"
             } else {
@@ -703,6 +708,7 @@ pub(crate) fn paint(
                 );
             }
         }
+        Some(Overlay::Approval { .. }) => crate::approval::draw(frame, model, data, &layout),
         Some(Overlay::Review { .. }) => crate::review::draw(frame, model, data, &layout),
         Some(Overlay::Help { scroll }) => {
             if let Some(area) = layout.overlay {
