@@ -2968,3 +2968,56 @@ fn an_unconfirmed_message_never_reenters_the_sendable_draft() {
         assert_eq!(ui.effects.len(), 1);
     }
 }
+
+#[test]
+fn plain_tabs_switch_by_thread_keep_drafts_and_close_without_stopping_work() {
+    let mut ui = Ui::new(120, 30);
+    with_bot_tasks(&mut ui);
+    ui.keys("chief<enter>iwork in progress<c-x>pread the login<c-t>");
+    let worker = ThreadId::from_u128(81);
+    assert_eq!(ui.model.screen, Screen::Thread(worker));
+    let header = ui.screen().lines().next().unwrap().to_owned();
+    assert!(
+        header.contains("chief") && header.contains("Read the login"),
+        "{header}"
+    );
+    ui.keys("<c-x>[");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    assert_eq!(ui.model.draft().unwrap().text, "work in progress");
+    ui.keys("<c-x>]");
+    assert_eq!(ui.model.screen, Screen::Thread(worker));
+    ui.tap_text("chief");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    ui.keys("pread the login<c-t><c-x>c");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+    assert_eq!(ui.model.draft().unwrap().text, "work in progress");
+    assert_eq!(ui.effects, [] as [Effect; 0]);
+    assert!(!ui.model.quit);
+}
+
+#[test]
+fn plain_tabs_never_follow_a_reused_title_or_an_archived_thread() {
+    let mut ui = Ui::new(46, 18);
+    with_bot_tasks(&mut ui);
+    ui.keys("chief<enter>pread the login<c-t>");
+    let shell = &mut ui.shell.mirror.as_mut().unwrap().shell;
+    shell.threads[0].archived = true;
+    shell.threads[2].title = "chief".into();
+    ui.keys("<c-x>[");
+    assert_eq!(ui.model.screen, Screen::Thread(ThreadId::from_u128(81)));
+    assert!(!ui.screen().lines().next().unwrap().contains("chief"));
+    assert_eq!(ui.effects, [] as [Effect; 0]);
+}
+
+#[test]
+fn narrow_task_pane_covers_tab_hit_targets() {
+    let mut ui = Ui::new(46, 18);
+    with_bot_tasks(&mut ui);
+    ui.keys("chief<enter>pread the login<c-t>t");
+    assert!(ui.shows("Decisions"), "{}", ui.screen());
+    ui.tap(4, 0);
+    assert_eq!(ui.model.screen, Screen::Thread(ThreadId::from_u128(81)));
+    ui.keys("<esc>");
+    ui.tap_text("chief");
+    assert_eq!(ui.model.screen, Screen::Thread(THREAD));
+}

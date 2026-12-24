@@ -138,7 +138,10 @@ pub enum Operator {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Opens the selected bot or session in a new Rex tab.
+    PreviousTab,
+    NextTab,
+    CloseTab,
+    /// Opens a thread in a local tab or a Rex tab.
     NewTab,
     /// Opens the selected thread beside or below the current Rex block.
     Split(Split),
@@ -327,6 +330,9 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::InspectOutput, "inspect_output", Any(&[ch('o')]), Some("omitted"), "Inspect omitted output."),
     spec(C::Panes, A::ToggleOutput, "toggle_output", Any(&[ctrl('o')]), Some("output"), "Expand or fold available output."),
     spec(C::Panes, A::Palette, "palette", Any(&[ch('P'), ch(':')]), Some("commands"), "Find and run any command."),
+    spec(C::Panes, A::PreviousTab, "previous_tab", Any(&[ch('[')]), None, "Previous tab"),
+    spec(C::Panes, A::NextTab, "next_tab", Any(&[ch(']')]), None, "Next tab"),
+    spec(C::Panes, A::CloseTab, "close_tab", Any(&[ch('c')]), None, "Close tab, keep task running"),
     spec(C::Panes, A::ToggleSide, "tasks", Any(&[ch('t')]), Some("tasks"), "Show or hide the task pane."),
     spec(C::Panes, A::Tool(ToolKind::Diff), "diff", Any(&[ch('d')]), Some("diff"), "Open `tools.diff` on the thread's folder."),
     spec(C::Panes, A::Tool(ToolKind::Git), "git", Any(&[ch('g')]), Some("git"), "Open `tools.git` on the thread's repository."),
@@ -461,7 +467,7 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Picker, A::Choose, "choose", Any(&[code(ENTER)]), Some("open"), "Open the selected row, or run the selected command."),
     spec(C::Picker, A::WriteContact, "write_contact", Any(&[code(KeyCode::Tab)]), Some("write"), "In contacts, open the conversation ready to write. A pending request takes priority."),
     spec(C::Picker, A::Contacts, "contacts", Any(&[ctrl('b')]), Some("contacts"), "Switch between contacts and sessions."),
-    spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open the selected bot or session in a new Rex tab. Without Rex, open it here."),
+    spec(C::Picker, A::NewTab, "new_tab", Any(&[ctrl('t')]), Some("new tab"), "Open a conversation tab. In Rex, use a terminal tab."),
     spec(C::Picker, A::Split(Split::Right), "split_right", Any(&[ctrl('r')]), Some("split right"), "Open the selected thread on the right in Rex. Without Rex, open it here."),
     spec(C::Picker, A::Split(Split::Below), "split_below", Any(&[ctrl('o')]), Some("split below"), "Open the selected thread below in Rex. Without Rex, open it here."),
     spec(C::Picker, A::Close, "close", Any(&[code(ESC)]), Some("close"), "Close the picker."),
