@@ -18,7 +18,7 @@ python3 -B pty_test.py
 ./pulse --fixture
 ```
 
-The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/94c0cbbfabb359a610f328a9ef1ec4a44d269c53/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/916570d92dc2d81a8f0aff3f402903aba173ee76/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
 ## Select a conversation
 
@@ -115,7 +115,14 @@ The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in a
 ## Remaining qualification
 
 - Exercise live revocation, a committed change with a lost reply and queued cancellation on a disposable host. The Linux trials cover loopback SSH, host-key rejection and a bridge killed while awaiting a reply. Independently qualify a Blood transport for identity, TLS, credentials, heartbeats and cleanup before retiring Rust.
-- In Rex, exercise the Rust harness and Heme separately. With approval required, run `botd new --project "$PWD" --model heme/default "probe"`. Attach the returned session UUID, compare the request with a second client, answer once, interrupt during streaming and reopen with `botui attach --session "$SESSION_ID"`. Verify the same history. Keep the Rust fallback through independent qualification.
+- In Rex, test a mid-stream interrupt with the Rust harness. Keep the Rust fallback through independent qualification.
+- For the [Heme TestLLM read attempt](https://github.com/odonckers/heme/blob/467ea6f6ae58960f142954ec03e92947d70121ba/runner/acp/README.md), follow the pinned worker and daemon setup with `permission_mode = "approval_required"`. In an empty disposable Git project, run the exact recorded prompt.
+
+  ```sh
+  botd new --project "$PWD" --model heme/default 'Read value.js, change 1 to 2 and run bun test.js.'
+  ```
+
+  Set `THREAD_ID` to the returned UUID. From the Pulse build directory, run `./pulse attach --thread "$THREAD_ID"` in two terminals on the same daemon. Answer once in one terminal and compare both views. Quit and reopen the same thread. For a separate cancellation test, start a fresh session and press Ctrl-K while the approval is pending. This worker only attempts the synthetic read. It never edits the file or runs the test.
 - The Linux PTY asserts the dark truecolor bytes, a light OSC 11 response, NO_COLOR and limited-color fallback, cursor visibility, reverse-video selection and a clean next shell line. Check actual display contrast with customized terminal palettes. The terminal text mark is a fallback. There is no approved one-color 16 px asset in this checkout, so artwork comparison remains open.
 
 ## Package checks
