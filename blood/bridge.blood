@@ -170,7 +170,9 @@ fn attach(cmd: Command) -> u8 needs {
     s.notice = "Reconnected"
   }
   if !s.client.unknown.is_empty() {
-    std.sys.Stdio.eprintln("Error: outcome unknown for ${s.client.unknown}. Verify history on the original daemon before retrying.")
+    std.sys.Stdio.eprintln("Error: outcome unknown for command ${s.client.unknown}. Pulse stopped sending.")
+    std.sys.Stdio.eprintln("Check thread ${clean(s.bound)} on the original daemon (${clean(s.server)}).")
+    std.sys.Stdio.eprintln("Do not resend. Verify the command in botd history or ask the operator to check this ID.")
   } else if !s.client.error.is_empty() {
     std.sys.Stdio.eprintln("Error: ${diagnostic(s.client.error)}")
   } else {

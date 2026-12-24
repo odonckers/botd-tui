@@ -92,7 +92,13 @@ At 80 columns tasks move right. Below 34×10 only resize and quit are available.
 
 Input requires an existing live thread, operator role, matching epoch, focus and no in-flight or uncertain command. A version-zero stream stays subscribed while awaiting creation. Receipts expire on the next epoch. A failed item alone does not establish that a permission was denied. Cancellation separators are display-only and require interruption or cancellation metadata.
 
-On clean link loss or heartbeat timeout after attachment, Pulse attempts one fresh bridge on the same route. It clears review, verifies the server, log, role and thread, and restores an unsent draft without submitting. Unknown outcomes stop writes. Verify the command ID on the original daemon before retrying. Pulse never automatically replays or marks an outcome reconciled.
+On clean link loss or heartbeat timeout after attachment, Pulse attempts one fresh bridge on the same route. It clears review, verifies the server, log, role and thread, and restores an unsent draft without submitting.
+
+### If the outcome is unknown
+
+Pulse stops sending and reports the command ID, thread UUID and server name. **Do not resend the message, decision or cancellation.** Reconnect to the same authenticated daemon for inspection only. Verify the exact command against its authoritative history, or give the IDs to the daemon operator to verify. A missing message, a vanished request and a matching transcript line are all insufficient evidence. A new process cannot recover an in-memory lock. If the outcome is still uncertain, leave the action alone.
+
+Pulse never automatically replays a command or calls `reconciled`. This client has no independent command-result lookup. It requires a live, existing, operator-writable thread, the displayed epoch and empty `inflight` and `unknown` IDs before any command.
 
 ## Live Linux test
 
@@ -104,7 +110,7 @@ cargo install --git https://github.com/odonckers/botd.git --rev 1065fdfe7819180f
 PATH="$tools/bin:$(pg_config --bindir):$PATH" python3 -B live_pty_test.py
 ```
 
-The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in an isolated home. It reconnects chief after terminating only Pulse's bridge, verifies an unsent draft, opens a separate session, compares pending decisions with `botd decide`, approves, interrupts, resizes, submits once, denies and interrupts again. It checks peer event counts and terminal restoration.
+The test runs real botd, managed PostgreSQL, a synthetic ACP peer and Pulse in an isolated home. It reconnects chief after terminating only Pulse's bridge, verifies an unsent draft, opens a separate session, compares pending decisions with `botd decide`, approves, interrupts, resizes, submits once, denies and interrupts again. It also stops the bridge while a command awaits a reply, checks that Pulse exits with recovery guidance and verifies that no second prompt reached the peer. It checks event counts and terminal restoration.
 
 ## Remaining qualification
 

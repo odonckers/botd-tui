@@ -114,7 +114,7 @@ fn line(c: botlib.client.Client, item: botlib.client.Item, mut v: tui.View<Inten
 }
 
 fn status(s: Live) -> str {
-  if !s.client.unknown.is_empty() { return "Error: outcome unknown. Check history." }
+  if !s.client.unknown.is_empty() { return "Outcome unknown. Do not resend." }
   if !s.client.error.is_empty() { return "Error: ${diagnostic(s.client.error)}" }
   if !s.client.inflight.is_empty() { return "Awaiting botd" }
   if !s.client.pending.is_empty() {
