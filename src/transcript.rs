@@ -5,9 +5,9 @@ use std::collections::HashMap;
 
 use botd_client::ThreadMirror;
 use botd_client::domain::{
-    DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemId, ItemResult,
-    ItemStatus, Request, RequestAnswer, RequestDetails, RequestResolution, Thread, TurnId,
-    TurnOutcome, TurnPhase,
+    ApprovalAction, DeltaChannel, FileChangeKind, HarnessContent, Item, ItemContent, ItemId,
+    ItemResult, ItemStatus, Request, RequestAnswer, RequestDetails, RequestResolution, Thread,
+    TurnId, TurnOutcome, TurnPhase,
 };
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
@@ -129,6 +129,8 @@ pub fn wrap(text: &str, width: usize) -> Vec<String> {
 /// Lines out, each with a prefix on its first line and an indent after.
 pub struct Out {
     speakers: Vec<(usize, String, String, Style)>,
+    // Rows of the active permission prompt that use the byline column too.
+    full_width: std::ops::Range<usize>,
     pub omitted: Vec<(std::ops::Range<usize>, ItemId)>,
     expanded: bool,
     ascii: bool,
@@ -137,6 +139,25 @@ pub struct Out {
 }
 
 impl Out {
+    fn request(
+        &mut self,
+        request: &Request,
+        keys: bool,
+        pending: Option<Submission>,
+        gutter: usize,
+        short: bool,
+    ) {
+        if short && keys && matches!(request.details(), RequestDetails::Approval { .. }) {
+            let start = self.lines.len();
+            self.width += gutter;
+            request_lines(self, request, keys, pending, true);
+            self.width -= gutter;
+            self.full_width = start..self.lines.len();
+        } else {
+            request_lines(self, request, keys, pending, false);
+        }
+    }
+
     fn message(&mut self, actor: &str, time: String, text: &str, style: Style) {
         self.blank();
         self.speakers
@@ -153,7 +174,7 @@ impl Out {
         for (n, mut line) in std::mem::take(&mut self.lines).into_iter().enumerate() {
             // Structural gaps are empty lines. Wrapped content, including
             // explicit blank lines within a message, still has spans.
-            if line.spans.is_empty() {
+            if line.spans.is_empty() || self.full_width.contains(&n) {
                 lines.push(line);
                 continue;
             }
@@ -375,6 +396,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16, bot: &str, model: &crate::Model)
     };
     let mut out = Out {
         speakers: Vec::new(),
+        full_width: 0..0,
         omitted: Vec::new(),
         expanded: model.output_expanded(),
         ascii: rule == "|",
@@ -430,7 +452,7 @@ pub fn lines(mirror: &ThreadMirror, width: u16, bot: &str, model: &crate::Model)
             let key = (thread.id(), request.id());
             let pending = model.submissions.get(&key).copied();
             let keys = answered_by_keys == Some(request.id());
-            request_lines(&mut out, request, keys, pending);
+            out.request(request, keys, pending, gutter, model.size.1 <= 20);
         }
         match turn.phase() {
             TurnPhase::Queued => {
@@ -658,9 +680,39 @@ fn mark(status: ItemStatus) -> (&'static str, Style) {
     }
 }
 
+// Keep the decision next to its subject on short terminals. Fall back to
+// wrapped rows if the options would clip or run together.
+fn inline_answers(out: &mut Out, labels: &[&str]) -> bool {
+    if labels.is_empty()
+        || labels.len() > 9
+        || labels.iter().any(|s| s.chars().any(char::is_control))
+    {
+        return false;
+    }
+    let mut row = Line::default();
+    for (index, label) in labels.iter().enumerate() {
+        row.push_span(Span::styled(
+            format!("  {} ", index + 1),
+            theme::accent().add_modifier(Modifier::BOLD),
+        ));
+        row.push_span(Span::raw((*label).to_owned()));
+    }
+    if row.width() > out.width {
+        return false;
+    }
+    out.lines.push(row);
+    true
+}
+
 /// A request, with its numbered answers when `keys` says the number keys
 /// go to it. Any other open request waits its turn.
-fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Option<Submission>) {
+fn request_lines(
+    out: &mut Out,
+    request: &Request,
+    keys: bool,
+    submission: Option<Submission>,
+    compact: bool,
+) {
     out.blank();
     let details = request.details();
     match request.resolution() {
@@ -669,11 +721,17 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Optio
                 RequestDetails::Approval {
                     action, summary, ..
                 } => {
-                    let what = format!("{action:?}").to_lowercase();
+                    let prompt = match action {
+                        ApprovalAction::Command => "Allow this command?",
+                        ApprovalAction::FileRead => "Allow this file read?",
+                        ApprovalAction::FileChange => "Allow this file change?",
+                        ApprovalAction::Tool => "Allow this tool call?",
+                        ApprovalAction::Other => "Allow this action?",
+                    };
                     out.text_styled(
                         "? ",
                         theme::attention().add_modifier(Modifier::REVERSED),
-                        &format!("Allow this {what}?"),
+                        prompt,
                         bold(),
                     );
                     out.text("  ", summary, Style::new());
@@ -701,13 +759,20 @@ fn request_lines(out: &mut Out, request: &Request, keys: bool, submission: Optio
                 out.text("  ", "Waiting for the request above.", dim());
                 return;
             }
-            for (n, label) in choices(details).iter().enumerate() {
+            let answers = choices(details);
+            if compact && inline_answers(out, &answers) {
+                return;
+            }
+            for (n, label) in answers.iter().enumerate() {
                 out.text_styled(
                     &format!("  {} ", n + 1),
                     theme::accent().add_modifier(Modifier::BOLD),
                     label,
                     Style::new(),
                 );
+            }
+            if compact {
+                return;
             }
             let hint = match details {
                 RequestDetails::Question { questions }
