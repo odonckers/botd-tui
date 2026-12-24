@@ -128,3 +128,36 @@ test "conflicting historical labels leave the thread readable without naming a c
   assert app.contains("Turn  Interrupted") && app.contains("Request  Answered")
   assert !app.contains("opaque") && !app.contains("Allow") && !app.contains("Reject")
 }
+
+test "management activity leaves room for the latest reply and approval at minimum size" {
+  let s = resolved_read()
+  s.client.host.role = "operator"
+  s.client.tasks.push(botlib.client.Task { id: "a", title: "Review", phase: "running", doing: "", needs_user: false })
+  s.client.items.push(botlib.client.Item { id: "j", turn: "t", kind: "assistant_message", text: "Latest reply", status: "completed" })
+  let app = tui.TestApp.new_mono<Intent>(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  Latest reply")
+  assert app.contains("Turn  Interrupted") && app.contains("Answer  Reject")
+  assert app.contains("running  Review") && !app.contains("Tool  Failed")
+  assert app.contains("Write a message") && app.contains("^Q quit")
+  app.resize(34, 11)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  Latest reply") && app.contains("Tool  Failed  read")
+  app.resize(96, 18)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  Latest reply") && app.contains("running  Review")
+  assert app.contains("Tool  Failed  read") && app.contains("Answer  Reject")
+
+  s.client.pending.push(botlib.client.Pending {
+    id: "p", turn: "", agent: true, summary: "Choose next",
+    options: [botlib.client.Choice { id: "next", label: "Continue" }],
+  })
+  app.resize(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  Latest reply")
+  assert app.contains("Request  Choose next") && app.contains("Pending   Tab to review")
+  assert writable(s)
+  s.review = true
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("1  Continue") && app.contains("ID  next")
+}

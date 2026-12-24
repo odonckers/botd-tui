@@ -169,7 +169,8 @@ fn turn_status(t: botlib.client.Turn) -> str {
   }
 }
 
-fn activity(c: botlib.client.Client, inline_from: u64, mut v: tui.View<Intent>) {
+fn activity(c: botlib.client.Client, inline_from: u64, budget: u64, mut v: tui.View<Intent>) {
+  let rows: u64 = 1 // Task or interrupt status.
   let turn = ""
   if c.turns.is_empty() { v.text("Task  Idle") }
   else {
@@ -188,16 +189,19 @@ fn activity(c: botlib.client.Client, inline_from: u64, mut v: tui.View<Intent>) 
     if t.phase == "settled" || t.phase == "cancelled" { v.text("Task  Idle") }
     else if t.interrupted && outcome.is_empty() { v.text("Interrupt requested") }
     else { v.text("Task  ${clean(t.phase)}", .{ bold: true }) }
-    if !outcome.is_empty() { v.text(outcome, .{ bold: true }) }
+    if !outcome.is_empty() { v.text(outcome, .{ bold: true }); rows += 1 }
     if !turn.is_empty() && c.pending.is_empty() {
       let answer = resolution(c, turn)
-      if !answer.is_empty() { v.text(answer) }
+      if !answer.is_empty() { v.text(answer); rows += 1 }
     }
   }
+  if rows >= budget { return }
   if !c.tasks.is_empty() {
     let task = c.tasks[c.tasks.len() - 1]
     v.text("${clean(task.phase)}  ${clean(task.title)}", .{ bold: true })
+    rows += 1
   }
+  if rows >= budget { return }
   let i = c.items.len()
   while i > 0 {
     i -= 1
@@ -277,6 +281,9 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     masthead(target, colors, mut v)
     v.text(clean(s.client.title), .{ bold: true })
     let count = s.client.items.len() + s.client.streaming.len()
+    // Two header rows and three footer rows. Reserve the pending request
+    // separately so inline activity never displaces the latest reply.
+    let available = height.to_u64() - 5 - (if s.client.pending.is_empty() { 0u64 } else { 1u64 })
     let limit = height.to_u64() - 9
     let start = if count > limit { count - limit } else { 0u64 }
     v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
@@ -287,10 +294,10 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
         }
       }
       if wide {
-        v.col(tui.Box { width: .fixed(26) }) { mut v => activity(s.client, s.client.items.len(), mut v) }
+        v.col(tui.Box { width: .fixed(26) }) { mut v => activity(s.client, s.client.items.len(), available, mut v) }
       }
     }
-    if !wide { activity(s.client, start, mut v) }
+    if !wide { activity(s.client, start, available - (count - start), mut v) }
     if !s.client.pending.is_empty() {
       v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
     }
