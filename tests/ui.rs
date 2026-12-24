@@ -1381,6 +1381,7 @@ fn with_bot_tasks(ui: &mut Ui) {
                 parent: parent.map(TaskId::from_u128),
                 project: Some(PROJECT),
                 open_decisions: 0,
+                journal_len: 0,
                 needs_user: false,
                 threads: Vec::new(),
                 created_at: Timestamp(0),
