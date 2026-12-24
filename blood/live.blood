@@ -97,17 +97,20 @@ fn line(c: botlib.client.Client, item: botlib.client.Item, mut v: tui.View<Inten
     _ => "Update",
   }
   let text = clean(item.text)
-  if label == "Assistant" && text.ends_with("Cancelled") && text.len() > 9 && interrupted(c, item) {
+  let outcome = match item.status {
+    "denied" => "Denied",
+    "failed" => "Failed",
+    "cancelled" => "Cancelled",
+    "interrupted" => "Interrupted",
+    _ => clean(item.status),
+  }
+  if (label == "Command" || label == "Tool") && !text.is_empty() {
+    let heading = if outcome.is_empty() { label.clone() } else { "${label}  ${outcome}" }
+    v.text("${heading}  ${text}", .{ width: .Fill, cut: .Right })
+  } else if label == "Assistant" && text.ends_with("Cancelled") && text.len() > 9 && interrupted(c, item) {
     let body = std.text.from_utf8_lossy(text[0..text.len() - 9])
     v.text("Assistant  ${body}  ·  Cancelled", .{ width: .Fill, cut: .Left })
   } else if text.is_empty() {
-    let outcome = match item.status {
-      "denied" => "Denied",
-      "failed" => "Failed",
-      "cancelled" => "Cancelled",
-      "interrupted" => "Interrupted",
-      _ => clean(item.status),
-    }
     if label == "Update" { v.text("Item status  ${outcome}") }
     else { v.text("${label}  ${outcome}") }
   } else {
@@ -146,7 +149,7 @@ fn activity(c: botlib.client.Client, mut v: tui.View<Intent>) {
     i -= 1
     let item = c.items[i]
     if item.kind == "command" || item.kind == "tool" {
-      v.text("Tool  ${clean(item.text)}")
+      line(c, item, mut v)
       return
     }
   }

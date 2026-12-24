@@ -90,7 +90,7 @@ At 80 columns tasks move right. Below 34×10 only resize and quit are available.
 
 `Command` separates route, bot and exact thread. `Live` holds the draft, review selection and displayed epoch. `botlib.client.resolve` binds a bot through management. `botlib.client.open` subscribes directly to a UUID. The client owns Wire framing, snapshots, gaps, offered option IDs and command results. Pulse generates fresh UUIDv7 identifiers and forwards client bytes through separate pipes. Only botd grants authority, schedules work and records history.
 
-Input requires an existing live thread, operator role, matching epoch, focus and no in-flight or uncertain command. A version-zero stream stays subscribed while awaiting creation. Receipts expire on the next epoch. A failed item alone does not establish that a permission was denied. Cancellation separators are display-only and require interruption or cancellation metadata.
+Input requires an existing live thread, operator role, matching epoch, focus and no in-flight or uncertain command. A version-zero stream stays subscribed while awaiting creation. Receipts expire on the next epoch. Tool and command rows put the reported status before the name in both the transcript and activity pane, so a long name cannot clip the status. A failed item alone does not establish that a permission was denied. Cancellation separators are display-only and require interruption or cancellation metadata.
 
 On clean link loss or heartbeat timeout after attachment, Pulse attempts one fresh bridge on the same route. It clears review, verifies the server, log, role and thread, and restores an unsent draft without submitting.
 

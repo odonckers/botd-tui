@@ -219,3 +219,22 @@ test "minimum size confirmation includes the exact option and its id" {
   assert app.contains("Inspect fixture")
   assert app.contains("Enter confirms")
 }
+
+test "named tools and commands retain status in the transcript and activity pane" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "tool", text: "read", status: "failed" })
+  s.client.items.push(botlib.client.Item { id: "j", turn: "t", kind: "command", text: "check", status: "failed" })
+  let app = tui.TestApp.new_mono<Intent>(96, 18)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.row(2).contains("Tool  Failed  read")
+  assert app.row(3).contains("Command  Failed  check")
+  assert app.row(3).split("Command  Failed  check").len() == 3
+  s.client.items[1].text = "check --a-very-long-argument-that-will-not-fit"
+  s.client.items[0].status = "denied"
+  app.resize(34, 12)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Command  Failed  check")
+  assert app.contains("Tool  Denied  read")
+}
