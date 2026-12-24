@@ -61,7 +61,8 @@ def terminal(env, *args, exit_code=0):
             os.write(master, b"\x11")
             read(master, b"\x1b[?1049l")
         assert proc.wait(timeout=4) == exit_code
-        assert termios.tcgetattr(slave) == before
+        from pty_test import restored
+        restored(master, slave, before)
     finally:
         if proc.poll() is None:
             proc.kill()
