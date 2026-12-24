@@ -1,4 +1,4 @@
-"""Linux integration smoke with a real local botd and a synthetic ACP peer."""
+"""Integration smoke with a real local botd and a synthetic ACP peer."""
 from contextlib import contextmanager
 import json
 import os
@@ -61,7 +61,8 @@ def terminal(env, *args, exit_code=0):
             os.write(master, b"\x11")
             read(master, b"\x1b[?1049l")
         assert proc.wait(timeout=4) == exit_code
-        assert termios.tcgetattr(slave) == before
+        from pty_test import restored
+        restored(master, slave, before)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -84,9 +85,10 @@ def exercise(root, env):
         assert b"local / chief" in read(fd, b"Write a message")
         os.write(fd, b"unsent")
         read(fd, b"unsent")
-        with bridge_handle(proc) as handle:
-            signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
-        assert b"Reconnected" in read(fd, b"unsent")
+        if sys.platform == "linux":
+            with bridge_handle(proc) as handle:
+                signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
+            assert b"Reconnected" in read(fd, b"unsent")
 
     thread = daemon("new", "--project", str(root), "--model", "fixture/default", "probe").strip()
     for _ in range(60):
@@ -119,7 +121,26 @@ def exercise(root, env):
                 os.write(fd, b"\r")
                 frame = read(fd, b"Pending")
                 assert b"accepted" not in frame
-    for quit_key in (None, b"\x11", b"\x03"):
+    with terminal(env, "attach", "--thread", thread) as (fd, proc):
+        read(fd, b"Write a message")
+        resize(fd, 10, 38)
+        proc.send_signal(signal.SIGWINCH)
+        read(fd, b"Write a message")
+        os.write(fd, b"draft")
+        read(fd, b"draft")
+        os.write(fd, b"\x1b[5~")
+        read(fd, b"History")
+        os.write(fd, b"\r\x1b[200~forbidden\x1b[201~\x1b[6~")
+        os.write(fd, b"\x1b")
+        frame = read(fd, b"draft")
+        assert b"forbidden" not in frame
+        os.write(fd, b"\x1b[5~")
+        read(fd, b"History")
+        os.write(fd, b"\x1b")
+        read(fd, b"draft")
+    # Linux pidfds let us target the isolated bridge without PID reuse races.
+    quit_keys = (None, b"\x11", b"\x03") if sys.platform == "linux" else ()
+    for quit_key in quit_keys:
         # Hold the disposable bridge before the send so it cannot acknowledge it.
         with terminal(env, "attach", "--thread", thread, exit_code=1) as (fd, proc):
             # This client has no local answer or cancellation history.

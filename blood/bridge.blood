@@ -17,7 +17,8 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
       }
     },
     .Key { code, mods, kind, .. } => {
-      if kind == terminal.KEY_RELEASE || !writable(s) { return empty }
+      if kind == terminal.KEY_RELEASE || !interactive(s) { return empty }
+      if browse(mut s, code, mods) || !writable(s) { return empty }
       if kind == terminal.KEY_REPEAT && (s.review || code == terminal.KEY_ENTER || code == terminal.KEY_TAB || mods != 0) {
         return empty
       }

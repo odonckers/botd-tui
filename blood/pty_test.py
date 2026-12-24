@@ -1,4 +1,4 @@
-"""Exercise the native Pulse preview in an isolated Linux PTY."""
+"""Exercise the native Pulse preview in an isolated PTY."""
 import fcntl
 import os
 from pathlib import Path
@@ -7,6 +7,7 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
@@ -24,6 +25,25 @@ def read(fd, needle, timeout=4):
             raise AssertionError((needle, bytes(data[-1600:])))
         data.extend(os.read(fd, 65536))
     return bytes(data)
+
+
+def restored(master, slave, before):
+    after = termios.tcgetattr(slave)
+    # Darwin marks pending input for reprocessing when ICANON returns.
+    # Permit only that transient addition, then require exact restoration.
+    if sys.platform == "darwin":
+        pending = getattr(termios, "PENDIN", 0x20000000)
+        after[3] &= ~(pending & ~before[3])
+    assert after == before, (before, after)
+    assert before[3] & termios.ICANON and before[3] & termios.ECHO
+    os.write(master, b"shell-ready")
+    read(master, b"shell-ready")
+    assert not select.select([slave], [], [], 0)[0], "input returned before newline"
+    os.write(master, b"x" + before[6][termios.VERASE] + b"\n")
+    assert select.select([slave], [], [], 2)[0], "canonical input timed out"
+    assert os.read(slave, 64) == b"shell-ready\n"
+    final = termios.tcgetattr(slave)
+    assert final == before, (before, final)
 
 
 def exercise(env, choice, expected, quit_key):
@@ -65,9 +85,7 @@ def exercise(env, choice, expected, quit_key):
         os.write(master, quit_key)
         assert proc.wait(timeout=4) == 0
         read(master, b"\x1b[?1049l")
-        assert termios.tcgetattr(slave) == before
-        os.write(master, b"shell-ready\n")
-        assert os.read(slave, 64) == b"shell-ready\n"
+        restored(master, slave, before)
     finally:
         if proc.poll() is None:
             proc.kill()

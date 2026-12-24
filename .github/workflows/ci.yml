@@ -54,6 +54,7 @@ jobs:
           git diff --exit-code -- package.lock
           blood check
           blood test --engine vm cli_tests.blood
+          blood test --engine vm history_tests.blood
           blood test --engine native
           blood lint
           blood build -o ./pulse
@@ -61,7 +62,7 @@ jobs:
       - name: Exercise Pulse on a disposable daemon
         run: |
           cargo install --git https://github.com/odonckers/botd.git \
-            --rev 1065fdfe7819180f5057f168448a0711cd7507e4 --locked --debug \
+            --rev f0bc20bdfbe795d1fd988acab8b53ae98baa9f4c --locked --debug \
             --bin botd --root "$RUNNER_TEMP/daemon" botd
           export PATH="$RUNNER_TEMP/daemon/bin:$(pg_config --bindir):$PATH"
           initdb --version

@@ -1,0 +1,8 @@
+namespace pulse
+
+test "page movement clamps at the oldest row and reaches a partial last page" {
+  assert page_step(0, 3, false) == 0
+  assert page_step(2, 3, false) == 0
+  assert page_step(4, 3, false) == 1
+  assert page_step(1, 3, true) == 4
+}

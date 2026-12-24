@@ -75,12 +75,16 @@ In the Pulse build directory, run `./pulse --host nas attach chief` before provi
 
 | Key | Live action |
 | --- | --- |
+| Page Up / Page Down | Browse older or newer rows loaded for this thread |
+| Esc in history | Return to the latest messages and restore the draft |
 | Enter | Submit a nonblank draft once |
 | Tab | Review the first pending request |
 | 1 or 2, then Enter | Select the displayed option and confirm after its label appears |
 | Esc | Leave review without sending |
 | Ctrl-K | Interrupt a running or starting turn, otherwise cancel a queued turn |
 | Ctrl-Q or Ctrl-C | Restore the terminal and exit |
+
+History keeps the first visible row in place as messages arrive. Only Esc exits history. Page Down at the latest row, resize and refreshed snapshots leave the composer locked. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
 
 Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or older messages. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
 
@@ -100,13 +104,41 @@ Pulse stops sending and reports the command ID, thread UUID and server name. **D
 
 Pulse never automatically replays a command or calls `reconciled`. This client has no independent command-result lookup. It requires a live, existing, operator-writable thread, the displayed epoch and empty `inflight` and `unknown` IDs before any command.
 
+## Mac arm64 and Rex
+
+Use the Blood 0.0.22 macOS arm64 distribution, Xcode command line tools, Python 3.11+, Homebrew PostgreSQL 17 and the source build of botd below. The published botd 0.2.0 binary lacks both `serve` and `bridge`. From the repository root in Rex, run
+
+```sh
+cd blood
+uname -m
+blood --version
+blood pkg fetch && blood check
+blood test --engine vm history_tests.blood
+blood test --engine native && blood build -o ./pulse
+./pulse --fixture
+```
+
+Press Tab, d and Enter. Check for Reviewed. Press Ctrl-Q and check that the shell echoes normally. For the live test, use a short temporary path for Unix sockets. Run in `blood/` with Cargo available to build the test daemon.
+
+```sh
+tools=$(mktemp -d)
+cargo install --git https://github.com/odonckers/botd --rev f0bc20bdfbe795d1fd988acab8b53ae98baa9f4c --locked --debug --bin botd --root "$tools" botd
+TMPDIR=/tmp PATH="$tools/bin:$(brew --prefix postgresql@17)/bin:$PATH" python3 -B live_pty_test.py
+```
+
+The Mac run omits the Linux pidfd fault injections. Check the terminal result and retain any failure logs. The automated test uses a private home and a synthetic peer.
+
+### Daemon capabilities
+
+Bare Pulse requires an operator hello, `subscribe_management` and a thread subscription. The selected endpoint must support these operations. An `unknown_method` reply means a requested operation is missing. Check the build on that route. The version number alone does not identify supported methods.
+
 ## Live Linux test
 
 Use a non-root account, PostgreSQL 17 tools, procps, Python 3.11+ and the pinned daemon. Run in `blood/` after building Pulse.
 
 ```sh
 tools=$(mktemp -d)
-cargo install --git https://github.com/odonckers/botd.git --rev 1065fdfe7819180f5057f168448a0711cd7507e4 --locked --debug --bin botd --root "$tools" botd
+cargo install --git https://github.com/odonckers/botd.git --rev f0bc20bdfbe795d1fd988acab8b53ae98baa9f4c --locked --debug --bin botd --root "$tools" botd
 PATH="$tools/bin:$(pg_config --bindir):$PATH" python3 -B live_pty_test.py
 ```
 

@@ -238,3 +238,98 @@ test "named tools and commands retain status in the transcript and activity pane
   assert app.contains("Command  Failed  check")
   assert app.contains("Tool  Denied  read")
 }
+
+fn press(mut s: Live, code: u32) needs { std.sys.Random, std.sys.Clock } {
+  let key = terminal.Event.Key { code, key: code, kind: terminal.KEY_PRESS, mods: 0, us_key: .None }
+  let data = try { handle(mut s, key, [])? } catch { std.os.Errno { .. } => { assert false; return } }
+  assert data.is_empty()
+}
+
+test "page up reads older messages without sending the draft" {
+  provide { std.sys.Host } {
+    let s = live("01941234-0abc-7000-8000-111111111111")
+    s.client.live = true
+    s.client.exists = true
+    s.client.host.role = "operator"
+    s.editor.paste("draft")
+    for i in 0..6 {
+      s.client.items.push(botlib.client.Item { id: "id${i}", turn: "t", kind: "user_message", text: "Message${i}", status: "" })
+    }
+    let app = tui.TestApp.new<Intent>(38, 12)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message5") && !app.contains("Message0")
+    press(mut s, terminal.KEY_PAGE_UP)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message0") && !app.contains("Message5")
+    press(mut s, terminal.KEY_ENTER)
+    assert s.editor.text() == "draft"
+    s.client.streaming.push(botlib.client.Item { id: "reply", turn: "t", kind: "assistant_text", text: "Incoming", status: "" })
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message0") && app.contains("History")
+    press(mut s, terminal.KEY_PAGE_DOWN)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message3") && !app.contains("Incoming")
+    press(mut s, terminal.KEY_PAGE_DOWN)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Incoming") && app.contains("History")
+    press(mut s, terminal.KEY_ENTER)
+    press(mut s, terminal.KEY_ESCAPE)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Incoming") && app.contains("draft")
+    s.client.host.role = "viewer"
+    press(mut s, terminal.KEY_PAGE_UP)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("History") && !writable(s)
+    press(mut s, terminal.KEY_ESCAPE)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Incoming") && !writable(s)
+  }
+}
+
+fn incoming(mut s: Live, json: str) {
+  let raw = botlib.frame(json)
+  let _ = s.client.feed(raw.view_of())
+  assert !s.client.closed
+}
+
+test "recorded Wire items never turn history keys into live commands" {
+  provide { std.sys.Host } {
+    let s = live("thread")
+    assert !s.client.start().is_empty()
+    incoming(mut s, r#"{"type":"hello","protocol":1,"server":"test","role":"operator","log_id":"log","heartbeat_ms":1000}"#)
+    incoming(mut s, r#"{"type":"snapshot","subscription":1,"sequence":7,"body":{"kind":"thread","stream":{"id":"thread","version":4,"thread":{"id":"thread","turns":[{"id":"u","state":{"phase":"running"}}],"items":[],"requests":[{"id":"r","turn":"u","details":{"kind":"approval","summary":"run","options":[{"id":"yes","label":"Allow"}]}}]}}}}"#)
+    assert s.client.live && same_identity(mut s)
+    for i in 0..6 {
+      s.client.items.push(botlib.client.Item { id: "id${i}", turn: "u", kind: "user_message", text: "Message${i}", status: "" })
+    }
+    s.editor.paste("unsent")
+    let app = tui.TestApp.new<Intent>(60, 12)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert writable(s) && turn_id(s.client) == "u" && reviewable(s.client.pending[0], s.width)
+    press(mut s, terminal.KEY_PAGE_UP)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Message0")
+    let epoch = s.epoch
+    incoming(mut s, r#"{"type":"event","subscription":1,"previous":7,"sequence":8,"body":{"kind":"thread","version":5,"event":{"type":"item_recorded","turn":"u","item":"i","content":{"kind":"assistant_message","text":"New reply"}}}}"#)
+    assert s.client.epoch > epoch && s.client.items.len() == 7 && same_identity(mut s)
+    app.draw { mut v => thread(mut s, mut v) }
+    press(mut s, terminal.KEY_ENTER)
+    assert app.contains("History") && app.contains("Message0")
+    let paste = try { handle(mut s, .Paste { span: .{ off: 0, len: 2 } }, "x\r")? } catch { std.os.Errno { .. } => { assert false; return } }
+    assert paste.is_empty()
+    let stop = try { handle(mut s, .Key { code: 'k', key: 'k', mods: terminal.MOD_CTRL, kind: terminal.KEY_PRESS, us_key: .None }, [])? } catch { std.os.Errno { .. } => { assert false; return } }
+    assert stop.is_empty()
+    press(mut s, terminal.KEY_TAB)
+    press(mut s, '1')
+    app.draw { mut v => thread(mut s, mut v) }
+    press(mut s, terminal.KEY_ENTER)
+    assert !s.review && s.client.inflight.is_empty() && s.editor.text() == "unsent"
+    app.resize(96, 24)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("History") && !writable(s)
+    press(mut s, terminal.KEY_ESCAPE)
+    assert writable(s)
+    s.client.host.log_id = "other"
+    assert !same_identity(mut s)
+  }
+}
