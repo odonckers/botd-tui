@@ -3022,3 +3022,88 @@ fn narrow_task_pane_covers_tab_hit_targets() {
     ui.tap_text("chief");
     assert_eq!(ui.model.screen, Screen::Thread(THREAD));
 }
+
+#[test]
+fn a_short_terminal_shows_the_whole_file_path_above_the_answer_keys() {
+    let path = format!("src/{}lib.rs", "client/".repeat(16));
+    let mut events = running("review this project");
+    events.push(ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: REQUEST,
+        details: RequestDetails::Approval {
+            action: ApprovalAction::FileRead,
+            summary: format!("Send {path} from this project to Codex once?"),
+            options: vec![
+                option("accept", "Read once"),
+                option("decline", "Deny"),
+                option("cancel", "Cancel turn"),
+            ],
+        },
+    });
+    for (width, height) in [(40, 16), (48, 16), (62, 18), (64, 20)] {
+        let mut ui = Ui::new(width, height);
+        ui.with_session(&events);
+        ui.keys("<down><enter>");
+        let screen = ui.screen();
+        let flat = screen.split_whitespace().collect::<String>();
+        assert!(flat.contains(&path), "{screen}");
+        assert!(ui.shows("Allow this file read?"), "{screen}");
+        for label in ["1 Read once", "2 Deny", "3 Cancel turn"] {
+            assert!(ui.shows(label), "{screen}");
+        }
+        ui.tap_text("2 Deny");
+        assert_eq!(
+            ui.effects,
+            [Effect::Send {
+                thread: THREAD,
+                command: Command::Answer {
+                    request: REQUEST,
+                    answer: RequestAnswer::Choose {
+                        option: "decline".into()
+                    }
+                }
+            }]
+        );
+    }
+}
+
+#[test]
+fn a_resolved_request_cannot_push_the_final_reply_off_the_bottom() {
+    let mut events = running("review this project");
+    for id in [REQUEST, SECOND] {
+        let mut read = approval();
+        let ThreadEvent::RequestOpened {
+            request,
+            details: RequestDetails::Approval {
+                summary, action, ..
+            },
+            ..
+        } = &mut read
+        else {
+            unreachable!()
+        };
+        *request = id;
+        *action = ApprovalAction::FileRead;
+        *summary = format!(
+            "Send src/{}lib.rs from this project to Codex once?",
+            "client/".repeat(16)
+        );
+        events.push(read);
+        events.push(ThreadEvent::RequestResolved {
+            turn: TURN,
+            request: id,
+            resolution: botd_client::domain::RequestResolution::Answered {
+                answer: RequestAnswer::Choose {
+                    option: "deny".to_owned(),
+                },
+            },
+        });
+    }
+    events.extend(reply("Review complete"));
+    let mut ui = Ui::new(48, 16);
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert!(ui.shows("Review complete"), "{}", ui.screen());
+    assert!(ui.shows("answered: Deny"), "{}", ui.screen());
+    assert!(!ui.shows("1 Allow"));
+}
