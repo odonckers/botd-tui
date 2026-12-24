@@ -105,6 +105,7 @@ pub fn draw(frame: &mut Frame, model: &Model, data: &Data, layout: &view::Layout
         Some(crate::Overlay::Picker(p)) if p.list == crate::List::Sessions => "Command Center",
         Some(crate::Overlay::Picker(p)) if p.list == crate::List::Contacts => "Contacts",
         Some(crate::Overlay::Picker(_)) => "Picker",
+        Some(crate::Overlay::Review { .. }) => "Review",
         Some(crate::Overlay::Help { .. }) => "Keys",
         Some(crate::Overlay::Task { .. }) => "Task",
         Some(crate::Overlay::Details { .. }) => "Details",

@@ -38,6 +38,7 @@ pub fn contexts(model: &Model, data: &Data) -> Vec<Context> {
     }
     let mut contexts = match &model.overlay {
         Some(Overlay::Picker(_)) => vec![Context::Picker],
+        Some(Overlay::Review { .. }) => vec![Context::Review],
         Some(Overlay::Help { .. }) => vec![Context::Help],
         Some(Overlay::Task { .. }) => vec![Context::Task],
         Some(Overlay::Output { .. }) => vec![Context::Output],
@@ -289,6 +290,11 @@ fn restore(model: &mut Model, thread: ThreadId, text: String) {
 fn settle(model: &mut Model, data: &Data) {
     if let Some(Overlay::Output { request, .. }) = model.overlay
         && crate::output::selected(model, data, request).is_none()
+    {
+        model.overlay = None;
+    }
+    if matches!(model.overlay, Some(Overlay::Review { .. }))
+        && crate::review::current(model, data).is_none()
     {
         model.overlay = None;
     }
@@ -647,6 +653,7 @@ pub(crate) fn run(model: &mut Model, context: Context, action: Action, data: &Da
         Action::OpenPicker | Action::Palette | Action::Contacts => {
             show_picker(model, action, data);
         }
+        Action::Review => review_request(model, data),
         Action::Help => model.overlay = Some(Overlay::Help { scroll: 0 }),
         Action::Quit => model.quit = true,
         Action::Close => model.overlay = None,
@@ -739,6 +746,18 @@ fn write_contact(model: &mut Model, data: &Data) {
     }
 }
 
+fn review_request(model: &mut Model, data: &Data) {
+    if let Some(request) = answerable_request(model, data)
+        && let Some(thread) = model.thread()
+    {
+        model.overlay = Some(Overlay::Review {
+            thread,
+            request: request.id(),
+            scroll: 0,
+        });
+    }
+}
+
 /// Interrupting the running turn, or answering the open request.
 fn request_action(model: &mut Model, action: Action, data: &Data) -> Vec<Effect> {
     let Some(thread) = model.thread() else {
@@ -818,6 +837,15 @@ fn movement(
             let len = menu_len(model, data);
             if let Some(Overlay::Task { selected, .. }) = &mut model.overlay {
                 *selected = step(*selected, len);
+            }
+        }
+        Context::Review => {
+            if let Some(request) = crate::review::current(model, data) {
+                let len = crate::review::lines(request, layout.overlay_rows.width).len();
+                let max = len.saturating_sub(usize::from(layout.overlay_rows.height));
+                if let Some(Overlay::Review { scroll, .. }) = &mut model.overlay {
+                    *scroll = step((*scroll).min(max), max + 1);
+                }
             }
         }
         Context::Output => {
@@ -1334,6 +1362,9 @@ fn scroll(model: &mut Model, data: &Data, layout: &view::Layout, up: bool) {
         }
         Some(Overlay::Task { .. }) => {
             movement(model, Context::Task, action, 1, data, layout);
+        }
+        Some(Overlay::Review { .. }) => {
+            movement(model, Context::Review, action, WHEEL.into(), data, layout);
         }
         Some(Overlay::Output { .. }) => {
             movement(model, Context::Output, action, WHEEL.into(), data, layout);

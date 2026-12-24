@@ -671,6 +671,7 @@ pub(crate) fn paint(
                 );
             }
         }
+        Some(Overlay::Review { .. }) => crate::review::draw(frame, model, data, &layout),
         Some(Overlay::Help { scroll }) => {
             if let Some(area) = layout.overlay {
                 help_box(frame, model.look, *scroll, area, layout.overlay_rows);

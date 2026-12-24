@@ -85,6 +85,10 @@ Private results stay in the conversation. Internal bots are unavailable. An olde
 
 On direct Kitty terminals, supported contacts show a small icon beside their address. Choose `animate` for motion while focused. Unknown icons, reduced motion (`REDUCE_MOTION`), disabled color, SSH, multiplexers and other terminals use initials. Very narrow panes prioritize the address. Only bundled icons are rendered.
 
+## Review requests
+
+With the conversation focused and a request open, press `v` or tap **review** to read the request from the beginning. Use `j`, `k`, the arrow keys or the mouse wheel to scroll. Use `gg` for the first row and `G` for the end. The title shows your position. Number keys cannot answer while you review. Press Escape, `q` or `v` to return and choose an answer. The view closes when the request ends or the connection loses its live data.
+
 ## Tool output
 
 With the conversation focused, press `Ctrl+O` or tap **output** to expand the available command and tool text. Use `j` and `k` to scroll. Press `Ctrl+O` again or tap **fold** to return to two-row previews. Commands show the end of the log and other tools show the beginning. “Output omitted” means the server left the body out of the current view. Expanding the conversation does not fetch it.
