@@ -3107,3 +3107,63 @@ fn a_resolved_request_cannot_push_the_final_reply_off_the_bottom() {
     assert!(ui.shows("answered: Deny"), "{}", ui.screen());
     assert!(!ui.shows("1 Allow"));
 }
+
+#[test]
+fn review_reads_a_long_request_from_the_top_without_answering() {
+    let mut ui = Ui::new(48, 16);
+    let mut events = running("review this proposal");
+    let lines = "    keep indentation\n".repeat(30);
+    events.push(ThreadEvent::RequestOpened {
+        turn: TURN,
+        request: REQUEST,
+        details: RequestDetails::Approval {
+            action: ApprovalAction::FileChange,
+            summary: format!("first line of the proposal\n{lines}last line of the proposal"),
+            options: vec![option("accept", "Create file"), option("decline", "Deny")],
+        },
+    });
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    assert!(!ui.shows("first line of the proposal"));
+    ui.keys("v");
+    assert!(
+        ui.shows("Review") && ui.shows("first line of the proposal"),
+        "{}",
+        ui.screen()
+    );
+    ui.keys("1G");
+    assert!(ui.shows("last line of the proposal"), "{}", ui.screen());
+    ui.keys("2gg");
+    assert!(ui.shows("first line of the proposal"));
+    assert_eq!(ui.effects, [] as [Effect; 0]);
+    ui.keys("<esc>2");
+    assert_eq!(
+        ui.effects,
+        [Effect::Send {
+            thread: THREAD,
+            command: Command::Answer {
+                request: REQUEST,
+                answer: RequestAnswer::Choose {
+                    option: "decline".into()
+                }
+            }
+        }]
+    );
+}
+
+#[test]
+fn a_request_review_closes_when_the_live_request_disappears() {
+    let mut ui = Ui::new(100, 30);
+    let mut events = running("check a command");
+    events.push(approval());
+    ui.with_session(&events);
+    ui.keys("<down><enter>");
+    ui.tap_text("review");
+    assert!(ui.shows("Review") && ui.shows("ls -la"));
+    ui.thread.as_mut().unwrap().sync = SyncState::Stale;
+    ui.send(Event::Changed);
+    assert!(ui.model.overlay.is_none());
+    assert!(!ui.shows("ls -la"));
+    ui.keys("1");
+    assert_eq!(ui.effects, [] as [Effect; 0]);
+}

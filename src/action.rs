@@ -20,6 +20,7 @@ pub enum Context {
     Panes,
     /// The transcript while it shows an open request.
     Request,
+    Review,
     Transcript,
     ComposerInsert,
     ComposerNormal,
@@ -40,12 +41,13 @@ pub enum Context {
 
 impl Context {
     /// Every context, in the order the key help lists them.
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Global,
         Self::Always,
         Self::Panes,
         Self::Transcript,
         Self::Request,
+        Self::Review,
         Self::ComposerInsert,
         Self::ComposerNormal,
         Self::Motion,
@@ -65,6 +67,7 @@ impl Context {
             Self::Always => "Anywhere, even while typing",
             Self::Panes => "After ^x, the pane prefix",
             Self::Request => "A request waiting",
+            Self::Review => "Request review",
             Self::Transcript => "Conversation",
             Self::ComposerInsert => "Composer, insert mode",
             Self::ComposerNormal => "Composer, normal mode",
@@ -87,6 +90,7 @@ impl Context {
             Self::Always => "always",
             Self::Panes => "panes",
             Self::Request => "request",
+            Self::Review => "review",
             Self::Transcript => "transcript",
             Self::ComposerInsert => "composer_insert",
             Self::ComposerNormal => "composer_normal",
@@ -166,6 +170,7 @@ pub enum Action {
     Interrupt,
     /// Picks option `n`, counted from 0, of the open request.
     Answer(usize),
+    Review,
     Down,
     Up,
     HalfDown,
@@ -344,6 +349,12 @@ pub const ACTIONS: &[Spec] = &[
     spec(C::Panes, A::Cancel, "cancel", Any(&[code(ESC)]), Some("cancel"), "Leave the prefix. Any key it does not bind leaves it too."),
 
     // The request context comes first so its keys win over the transcript's.
+    spec(C::Request, A::Review, "review", Any(&[ch('v')]), Some("review"), "Read the full request from the first line."),
+    spec(C::Review, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), Some("down"), "Scroll down."),
+    spec(C::Review, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), Some("up"), "Scroll up."),
+    spec(C::Review, A::Top, "top", Twice('g'), None, "Go to the top."),
+    spec(C::Review, A::Bottom, "bottom", Any(&[ch('G')]), Some("end"), "Go to the end."),
+    spec(C::Review, A::Close, "close", Any(&[code(ESC), ch('q'), ch('v')]), Some("close"), "Return to the request without answering."),
     spec(C::Request, A::Answer(0), "answer", Digits, None, "Answer the open request with that option."),
     spec(C::Transcript, A::Down, "down", Any(&[ch('j'), code(KeyCode::Down)]), None, "Scroll down a line."),
     spec(C::Transcript, A::Up, "up", Any(&[ch('k'), code(KeyCode::Up)]), None, "Scroll up a line."),

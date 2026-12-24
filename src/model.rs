@@ -55,6 +55,12 @@ pub enum Mode {
 /// What floats over the panes, taking keys first.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
+    /// Read the current request from its live mirror. Never cache its text.
+    Review {
+        thread: ThreadId,
+        request: RequestId,
+        scroll: usize,
+    },
     Output {
         request: OutputRequest,
         body: OutputBody,
