@@ -1,0 +1,192 @@
+namespace pulse
+
+fn uuid() -> str needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
+  let id = std.Uuid.v7()?
+  id.text()
+}
+
+fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { std.sys.Random, std.sys.Clock } fails { std.os.Errno } {
+  let empty = std.bytes.Bytes.new()
+  match ev {
+    .Focus { gained } => { s.active = gained; s.choice = 0 },
+    .Resize { .. } => { s.choice = 0; s.review = false },
+    .Paste { span } => {
+      if writable(s) && !s.review {
+        let off = span.off.to_u64()
+        s.editor.paste(std.text.from_utf8_lossy(rx[off..off + span.len.to_u64()]))
+      }
+    },
+    .Key { code, mods, kind, .. } => {
+      if kind == terminal.KEY_RELEASE || !writable(s) { return empty }
+      if kind == terminal.KEY_REPEAT && (s.review || code == terminal.KEY_ENTER || code == terminal.KEY_TAB || mods != 0) {
+        return empty
+      }
+      s.notice = ""
+      if mods == terminal.MOD_CTRL && code == 'k' {
+        let turn = turn_id(s.client)
+        if turn.is_empty() { s.notice = "No active turn"; return empty }
+        s.receipt = "Cancellation requested"
+        return s.client.cancel(s.epoch, uuid()?, turn)
+      }
+      if code == terminal.KEY_TAB && !s.client.pending.is_empty() {
+        s.review = !s.review
+        s.choice = 0
+        s.displayed_id = ""
+        return empty
+      }
+      if s.review {
+        if code == terminal.KEY_ESCAPE { s.review = false; s.choice = 0 }
+        if mods != 0 || !reviewable(s.client.pending[0], s.width) { return empty }
+        if code == terminal.KEY_ENTER && s.choice > 0 && s.choice <= s.client.pending[0].options.len() {
+          let p = s.client.pending[0]
+          let option = p.options[s.choice - 1]
+          s.choice = 0
+          if s.displayed_request != p.id || s.displayed_id != option.id || s.displayed_label != option.label {
+            return empty
+          }
+          s.review = false
+          s.receipt = "Decision recorded"
+          return s.client.answer(s.epoch, uuid()?, s.displayed_request, s.displayed_id)
+        }
+        s.displayed_id = ""
+        s.choice = 0
+        if code == '1' { s.choice = 1 }
+        if code == '2' && s.client.pending[0].options.len() >= 2 { s.choice = 2 }
+      } else if s.editor.handle_key(tui.KeyEvent { code, mods, kind }) == tui.InputAction.Submit {
+        let message = s.editor.text()
+        if !message.trim().is_empty() {
+          s.receipt = "Message sent"
+          let data = s.client.send(s.epoch, uuid()?, uuid()?, uuid()?, message)
+          if !data.is_empty() { s.editor.clear() }
+          return data
+        }
+      }
+    },
+    _ => {},
+  }
+  empty
+}
+
+fn write(mut child: std.sys.IoChild, data: std.bytes.Bytes) -> bool {
+  if data.is_empty() { return true }
+  try { child.write_all(data.view_of())?; true } catch { std.sys.IoError { .. } => false }
+}
+
+fn session(mut s: Live, mut child: std.sys.IoChild) -> bool needs {
+  std.sys.Env, std.sys.Random, std.sys.Clock, terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
+} {
+  if !write(mut child, s.client.start()) { return false }
+  let cfg = tui.RunConfig { title: "Pulse", mouse: false, kitty: false }
+  let h = tui.open_host(cfg)
+  defer terminal.Host.close(move h)
+  if !h.is_tty() { return false }
+  let size = h.size()
+  let rt = tui.Runtime.new<Intent>(size.ws_col, size.ws_row, ui.tokens.Theme.Dark, terminal.caps_from_env(), cfg)
+  rt.set_ground_follow(true)
+  let wake = terminal.WakeChannel.open()
+  defer terminal.WakeChannel.close(move wake)
+  let scratch: [u8; 4096] = [0; 4096]
+  let events = Vec.with_capacity<terminal.Event>(64)
+  let buf = std.bytes.Bytes.new()
+  let received = h.now()
+  let beat = received
+  while h.is_tty() {
+    let now = h.now()
+    buf.clear()
+    let n = try { child.read_stdout_within(mut buf, 0)? } catch {
+      std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { 1u64 } else { 0u64 },
+    }
+    if n == 0 { s.disconnected = true; return false }
+    if !buf.is_empty() {
+      received = now
+      let waiting = !s.client.inflight.is_empty()
+      let reply = s.client.feed(buf.view_of())
+      if waiting && s.client.inflight.is_empty() { s.receipt_epoch = s.client.epoch }
+      if s.client.closed { return false }
+      if !same_identity(mut s) { s.client.error = "identity_changed"; return false }
+      if !write(mut child, reply) { s.disconnected = true; return false }
+      rt.mark_dirty()
+    }
+    let ms = s.client.host.heartbeat_ms
+    if ms > 0 && ms <= 600000 {
+      if (now - received) / 1000000 >= 3 * ms { s.disconnected = true; return false }
+      if (now - beat) / 1000000 >= ms {
+        if !write(mut child, botlib.heartbeat()) { s.disconnected = true; return false }
+        beat = now
+      }
+    } else if now - received > 10000000000 { return false }
+    if rt.is_dirty() {
+      rt.render(now) { mut v => thread(mut s, mut v) }
+      if !rt.flush(mut h) { return false }
+    }
+    rt.compact_rx()
+    let ready = rt.poll_host(mut h, wake, h.now() + 20000000, mut scratch)
+    if ready < 0 { return false }
+    events.clear()
+    rt.step_bytes("", h.now(), mut events)
+    for ev in events {
+      rt.route_event(ev)
+      if tui.matches_chord(tui.chord('q', terminal.MOD_CTRL), ev) || tui.matches_chord(tui.chord('c', terminal.MOD_CTRL), ev) {
+        return true
+      }
+      let data = try { handle(mut s, ev, rt.rx.view_of())? } catch { std.os.Errno { .. } => return false }
+      if !write(mut child, data) { return false }
+      rt.mark_dirty()
+    }
+  }
+  false
+}
+
+fn attach(cmd: Command) -> u8 needs {
+  std.sys.Process, std.sys.Stdio, std.sys.Env, std.sys.Random, std.sys.Clock,
+  terminal.HostSys, terminal.TermWakeCtlSys, std.os.Libc, std.os.ExitCleanup
+} {
+  let bridge = std.sys.command("botd")
+  if cmd.host.is_empty() || cmd.host == "local" {
+    bridge.args.push("bridge")
+  } else {
+    let path = std.os.env("PULSE_ROUTE") ?? ""
+    if !path.starts_with("/") {
+      std.sys.Stdio.eprintln("Error: set PULSE_ROUTE to the absolute path of botlib-route for named hosts.")
+      return 1
+    }
+    bridge.program = path
+    bridge.args = ["--host", cmd.host.clone()]
+  }
+  let opts = std.sys.SpawnOptions.piped()
+  opts.stderr = .Null
+  let s = selected(cmd)
+  for attempt in 0..2 {
+    let child = try { std.sys.spawn_io(bridge, opts)? } catch {
+      std.sys.IoError { .. } => {
+        std.sys.Stdio.eprintln("Error: cannot start bridge. Check PATH or PULSE_ROUTE.")
+        return 1
+      },
+    }
+    defer std.sys.IoChild.abort(move child)
+    s.disconnected = false
+    let quit = session(mut s, mut child)
+    s.client.lost()
+    if quit && s.client.unknown.is_empty() { return 0 }
+    if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
+      || !s.client.error.is_empty() || attempt == 1 { break }
+    s.review = false
+    s.choice = 0
+    s.receipt = ""
+    s.notice = "Reconnected"
+  }
+  if !s.client.unknown.is_empty() {
+    std.sys.Stdio.eprintln("Error: outcome unknown for command ${s.client.unknown}. Pulse stopped sending.")
+    std.sys.Stdio.eprintln("Check thread ${clean(s.bound)} on the original daemon (${clean(s.server)}).")
+    std.sys.Stdio.eprintln("Do not resend. Verify the command in botd history or ask the operator to check this ID.")
+  } else if !s.client.error.is_empty() {
+    std.sys.Stdio.eprintln("Error: ${diagnostic(s.client.error)}")
+  } else {
+    if !cmd.host.is_empty() && cmd.host != "local" {
+      std.sys.Stdio.eprintln("Error: host unavailable. Check the alias, route and access.")
+    } else {
+      std.sys.Stdio.eprintln("Error: bridge disconnected. Check terminal, botd and access.")
+    }
+  }
+  1
+}

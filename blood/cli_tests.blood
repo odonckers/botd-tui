@@ -1,0 +1,26 @@
+namespace pulse
+
+test "attach preserves the selected host and bot" {
+  let cmd = parse(["--host", "nas", "attach", "chief"])
+  assert cmd.mode == Mode.Live
+  assert cmd.host == "nas"
+  assert cmd.bot == "chief"
+  assert parse([]).mode == Mode.Live
+}
+
+test "fixture cannot override live arguments" {
+  assert parse(["--fixture"]).mode == Mode.Fixture
+  assert parse(["--host", "nas", "--fixture"]).mode == Mode.Invalid
+  assert parse(["attach", ""]).mode == Mode.Invalid
+  assert parse(["--host", "--fixture"]).mode == Mode.Invalid
+  assert parse(["--help"]).mode == Mode.Help
+}
+
+test "a separate session never resolves as a bot" {
+  let id = "01941234-0abc-7000-8000-111111111111"
+  let cmd = parse(["--host", "nas", "attach", "--thread", id.clone()])
+  assert cmd.mode == Mode.Live
+  assert cmd.host == "nas" && cmd.bot == "" && cmd.thread == id
+  assert parse(["attach", "--thread", "chief"]).mode == Mode.Invalid
+  assert parse(["attach", "chief", "--thread", id]).mode == Mode.Invalid
+}

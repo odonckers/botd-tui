@@ -1,0 +1,142 @@
+namespace pulse
+
+@derive(Copy, std.Eq)
+enum Intent { None, Submit, Approve, Deny, Cancel, Quit }
+
+struct ThreadView {
+  title: str,
+  prompt: str,
+  reply: str,
+  progress: str,
+  tool: str,
+  request: str,
+}
+
+struct Workspace {
+  thread: ThreadView,
+  editor: tui.TextInputState,
+  review: bool = false,
+  choice: Intent = Intent.None,
+  answered: bool = false,
+  viewport: u16 = 0,
+  rows: u16 = 0,
+  cancelled: bool = false,
+  notice: str = "",
+  active: bool = true,
+  small: bool = false,
+}
+
+fn fixture() -> Workspace {
+  Workspace {
+    thread: ThreadView {
+      title: "chief",
+      prompt: "Summarize the field notes.",
+      reply: "I need to read the local file.",
+      progress: "1/2  Inspect notes",
+      tool: "read notes.txt",
+      request: "Allow file access?",
+    },
+    editor: tui.TextInputState.single_line(),
+  }
+}
+
+fn key(mut s: Workspace, code: u32, mods: u8) -> Intent {
+  if mods == terminal.MOD_CTRL {
+    if code == 'k' && !s.cancelled {
+      s.cancelled = true
+      s.choice = .None
+      return .Cancel
+    }
+  }
+  if code == terminal.KEY_TAB && !s.answered && !s.thread.request.is_empty() {
+    s.review = !s.review
+    s.choice = .None
+    return .None
+  }
+  if s.review {
+    if mods != 0 { return .None }
+    if code == terminal.KEY_ESCAPE { s.review = false; s.choice = .None }
+    if code == 'a' { s.choice = .Approve }
+    if code == 'd' { s.choice = .Deny }
+    if code == terminal.KEY_ENTER && s.choice != Intent.None {
+      let choice = s.choice
+      s.answered = true
+      s.review = false
+      s.choice = .None
+      return choice
+    }
+    return .None
+  }
+  if s.editor.handle_key(tui.KeyEvent { code, mods }) == tui.InputAction.Submit {
+    if !s.editor.text().trim().is_empty() {
+      return .Submit
+    }
+  }
+  .None
+}
+
+fn details(t: ThreadView, mut v: tui.View<Intent>) {
+  v.text("Task  ${t.progress}", .{ bold: true })
+  v.text("Tool  ${t.tool}")
+}
+
+fn draw(mut s: Workspace, mut v: tui.View<Intent>) {
+  let width = v.width()
+  let height = v.height()
+  if width != s.viewport || height != s.rows {
+    s.choice = .None
+    s.viewport = width
+    s.rows = height
+  }
+  let wide = width >= 80
+  let short = height < 10 || width < 34
+  s.small = short
+  let colors = palette(v.theme())
+  let paper = colors.paper
+  let ink = colors.ink
+  let normal = colors.normal
+  v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
+    if short {
+      v.text("Resize to 34x10", .{ bold: true })
+      v.text("Ctrl-Q quit")
+    } else {
+      masthead("${s.thread.title}   FIXTURE", colors, mut v)
+      v.row(tui.Box { width: .Fill, height: .Fill }) { mut v =>
+        v.col(tui.Box { width: .Fill, height: .Fill, justify: .Center }) { mut v =>
+          v.text("You    ${s.thread.prompt}", .{ foreground: normal })
+          v.text("Chief  ${s.thread.reply}", .{ foreground: normal })
+        }
+        if wide {
+          v.col(tui.Box { width: .fixed(28), justify: .Center, height: .Fill }) { mut v =>
+            details(s.thread, mut v)
+          }
+        }
+      }
+      if !wide { details(s.thread, mut v) }
+      if s.answered {
+        v.text("Request  Reviewed", .{ bold: true })
+      } else {
+        v.text("Request  ${s.thread.request}", .{ foreground: ink, bold: true })
+      }
+      v.text(s.notice, .{ foreground: ink })
+      if s.review {
+        let label = match s.choice {
+          .Approve => "Approve? Enter confirms",
+          .Deny => "Deny? Enter confirms",
+          _ => "A approve   D deny",
+        }
+        v.text(label, .{ reverse: true, bold: true })
+        v.text("Esc back   Ctrl-Q quit")
+      } else {
+        tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ foreground: normal, background: paper, placeholder_color: normal })
+        if s.answered {
+          v.text("Enter send   ^K stop   ^Q quit")
+        } else if width >= 39 {
+          v.text("Enter send Tab review ^K stop ^Q quit")
+        } else {
+          v.text("Enter send Tab review ^K ^Q quit")
+        }
+      }
+    }
+  }
+}

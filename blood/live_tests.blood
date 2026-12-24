@@ -1,0 +1,240 @@
+namespace pulse
+
+test "disconnected views hide stale thread data and reject input" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.title = "stale"
+  let app = tui.TestApp.new<Intent>(90, 16)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !app.contains("stale")
+  assert app.contains("Connecting")
+  assert !writable(s)
+}
+
+test "the live renderer shows labels and discards a stale selection" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.host.role = "operator"
+  s.client.pending.push(botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [
+      botlib.client.Choice { id: "yes", label: "Allow once" },
+      botlib.client.Choice { id: "no", label: "Reject once" },
+    ],
+  })
+  let app = tui.TestApp.new<Intent>(90, 16)
+  app.draw { mut v => thread(mut s, mut v) }
+  s.review = true
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Inspect fixture")
+  assert app.contains("1  Allow once") && app.contains("2  Reject once")
+  s.choice = 1
+  s.client.epoch += 1
+  assert !writable(s)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !app.contains("Confirm")
+  assert s.choice == 0
+}
+
+test "review never offers a clipped choice" {
+  let p = botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [botlib.client.Choice { id: "choice", label: "Allow changes to the entire folder" }],
+  }
+  assert !reviewable(p, 34)
+  assert reviewable(p, 90)
+}
+
+test "a pending request takes priority over a message receipt" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.host.role = "operator"
+  s.client.result = "accepted"
+  s.client.streaming.push(botlib.client.Item { id: "opaque", turn: "t", kind: "assistant_text", text: "Marker", status: "" })
+  s.client.pending.push(botlib.client.Pending { id: "r", turn: "t", agent: false, summary: "Read notes" })
+  let app = tui.TestApp.new<Intent>(60, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Pending")
+  assert !app.contains("accepted")
+  assert app.contains("Assistant  Marker")
+  assert !app.contains("assistant_text")
+}
+
+test "only a cancelled turn separates a trailing cancellation marker" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.turns.push(botlib.client.Turn { id: "t", phase: "cancelled" })
+  s.client.items.push(botlib.client.Item { id: "x", turn: "t", kind: "assistant_message", text: "doneCancelled", status: "" })
+  let app = tui.TestApp.new<Intent>(80, 15)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  done  ·  Cancelled")
+  assert s.client.items[0].text == "doneCancelled"
+  s.client.turns[0].phase = "settled"
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Assistant  doneCancelled")
+}
+
+test "a message receipt expires after the next transition" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.host.role = "operator"
+  s.client.result = "accepted"
+  s.receipt = "Message sent"
+  assert status(s) == "Message sent"
+  s.client.epoch += 1
+  assert status(s).is_empty()
+}
+
+test "bare Pulse resolves local chief and explicit hosts stay selected" {
+  let bare = selected(parse([]))
+  assert bare.client.thread.is_empty()
+  assert bare.client.target is .Some(t) && t.name == "chief" && t.route == "local"
+  let remote = selected(parse(["--host", "nas", "attach", "worker"]))
+  assert remote.client.target is .Some(r) && r.name == "worker" && r.route == "nas"
+  let id = "01941234-0abc-7000-8000-111111111111"
+  let exact = selected(parse(["attach", "--thread", id.clone()]))
+  assert exact.client.target is .None && exact.client.thread == id
+}
+
+test "reconnecting never exposes a replacement server or role" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.host = botlib.client.Host { server: "fixture", log_id: "one", role: "operator" }
+  s.client.live = true
+  s.client.exists = true
+  assert same_identity(mut s)
+  s.client.host.log_id = "two"
+  assert !same_identity(mut s)
+  s.client.host.log_id = "one"
+  s.client.host.role = "observer"
+  assert !same_identity(mut s)
+}
+
+test "unknown outcomes forbid more actions" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.host.role = "operator"
+  s.width = 80
+  s.height = 20
+  assert writable(s)
+  s.client.unknown = "uncertain"
+  assert !writable(s)
+  assert status(s).contains("unknown")
+}
+
+test "a failed item and an assistant denial keep their own labels" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "", text: "", status: "failed" })
+  s.client.items.push(botlib.client.Item { id: "j", turn: "t", kind: "assistant_message", text: "Denied", status: "completed" })
+  let app = tui.TestApp.new<Intent>(38, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Item status  Failed")
+  assert app.contains("Assistant  Denied")
+  assert !app.contains("Update")
+}
+
+test "an empty subscription is read only until creation" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.host.role = "operator"
+  let app = tui.TestApp.new<Intent>(38, 14)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert !writable(s)
+  assert app.contains("Waiting for thread")
+  s.client.exists = true
+  s.client.epoch += 1
+  app.draw { mut v => thread(mut s, mut v) }
+  assert writable(s)
+}
+
+test "ambiguous choices cannot be reviewed by number" {
+  let p = botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Read file",
+    options: [
+      botlib.client.Choice { id: "one", label: "Allow once" },
+      botlib.client.Choice { id: "two", label: "Allow once " },
+    ],
+  }
+  assert !reviewable(p, 80)
+  p.options[1].label = "Allow  once"
+  assert !reviewable(p, 80)
+  p.options[1].label = "Allow once."
+  assert !reviewable(p, 80)
+  p.options[1].label = "ALLOW ONCE"
+  assert !reviewable(p, 80)
+  p.options[1].label = "Allow οnce"
+  assert !reviewable(p, 80)
+  p.options[1].label = "Reject once"
+  assert reviewable(p, 80)
+}
+
+test "review requires visible unique option ids and exact labels" {
+  let p = botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [
+      botlib.client.Choice { id: "allow_once", label: "Allow once" },
+      botlib.client.Choice { id: "allow_once", label: "Reject once" },
+    ],
+  }
+  assert !reviewable(p, 80)
+  p.options[1].id = ""
+  assert !reviewable(p, 80)
+  p.options[1].id = "reject_once"
+  p.options[1].label = "Reject\u{202e} once"
+  assert !reviewable(p, 80)
+  p.options[1].label = "Reject\u{200b} once"
+  assert !reviewable(p, 80)
+  p.options[1].label = "Reject once"
+  p.options[1].id = "reject_once\u{2066}"
+  assert !reviewable(p, 80)
+  p.options[1].id = "reject_an_option_with_an_id_too_long_to_fit"
+  assert !reviewable(p, 34)
+  p.options[1].id = "reject_once"
+  assert reviewable(p, 34)
+}
+
+test "minimum size confirmation includes the exact option and its id" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.pending.push(botlib.client.Pending {
+    id: "r", turn: "t", agent: false, summary: "Inspect fixture",
+    options: [
+      botlib.client.Choice { id: "allow_once", label: "Allow once" },
+      botlib.client.Choice { id: "reject_once", label: "Reject once" },
+    ],
+  })
+  let app = tui.TestApp.new<Intent>(34, 10)
+  app.draw { mut v => thread(mut s, mut v) }
+  s.review = true
+  s.choice = 2
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Confirm  Reject once")
+  assert app.contains("ID  reject_once")
+  assert app.contains("Inspect fixture")
+  assert app.contains("Enter confirms")
+}
+
+test "named tools and commands retain status in the transcript and activity pane" {
+  let s = live("01941234-0abc-7000-8000-111111111111")
+  s.client.live = true
+  s.client.exists = true
+  s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "tool", text: "read", status: "failed" })
+  s.client.items.push(botlib.client.Item { id: "j", turn: "t", kind: "command", text: "check", status: "failed" })
+  let app = tui.TestApp.new_mono<Intent>(96, 18)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.row(2).contains("Tool  Failed  read")
+  assert app.row(3).contains("Command  Failed  check")
+  assert app.row(3).split("Command  Failed  check").len() == 3
+  s.client.items[1].text = "check --a-very-long-argument-that-will-not-fit"
+  s.client.items[0].status = "denied"
+  app.resize(34, 12)
+  app.draw { mut v => thread(mut s, mut v) }
+  assert app.contains("Command  Failed  check")
+  assert app.contains("Tool  Denied  read")
+}

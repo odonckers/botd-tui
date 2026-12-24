@@ -26,3 +26,43 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  blood:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: blood
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify Blood 0.0.22
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=blood-0.0.22-linux-x86_64.tar.gz
+          curl --fail --silent --show-error --location --retry 3 \
+            "https://github.com/anomalyco/blood/releases/download/v0.0.22/$archive" -o "$archive"
+          echo "f2189452575967f00d754e8a9c67dc6a915f9d8e8110b65514dcf52547e20b7b  $archive" | sha256sum --check
+          mkdir blood-toolchain
+          tar -xzf "$archive" -C blood-toolchain
+          ./blood-toolchain/blood --version | grep -F 'blood 0.0.22 '
+          echo "$RUNNER_TEMP/blood-toolchain" >> "$GITHUB_PATH"
+      - name: Verify the package and CLI
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+          blood check
+          blood test --engine vm cli_tests.blood
+          blood test --engine native
+          blood lint
+          blood build -o ./pulse
+          python3 -B pty_test.py
+      - name: Exercise Pulse on a disposable daemon
+        run: |
+          cargo install --git https://github.com/odonckers/botd.git \
+            --rev 1065fdfe7819180f5057f168448a0711cd7507e4 --locked --debug \
+            --bin botd --root "$RUNNER_TEMP/daemon" botd
+          export PATH="$RUNNER_TEMP/daemon/bin:$(pg_config --bindir):$PATH"
+          initdb --version
+          python3 -B live_pty_test.py
