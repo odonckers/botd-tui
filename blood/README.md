@@ -18,7 +18,7 @@ python3 -B pty_test.py
 ./pulse --fixture
 ```
 
-The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/94c0cbbfabb359a610f328a9ef1ec4a44d269c53/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
+The lock pins six first-party Blood packages and [botlib](https://github.com/odonckers/botlib/tree/916570d92dc2d81a8f0aff3f402903aba173ee76/blood). Only terminal and tui receive environment and FFI access among dependencies. The VM runs the CLI tests. A full `blood test --engine vm` refuses the terminal tests because they require native host effects.
 
 ## Select a conversation
 
