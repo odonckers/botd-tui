@@ -29,6 +29,8 @@ def peer():
             options = [dict(optionId=key, name=label, kind=key)
                        for key, label in [("allow_once", "Allow once"),
                                           ("reject_once", "Reject once")]]
+            if (Path.home() / "ambiguous").exists():
+                options[1]["name"] = options[0]["name"] + " "
             send(id=500, method="session/request_permission", params=dict(
                 sessionId="fixture", options=options,
                 toolCall=dict(toolCallId="read", title="Inspect fixture", kind="read",
@@ -98,7 +100,9 @@ def exercise(root, env):
         for choice, label, response in [(b"1", b"Allow once", b"Approved"),
                                         (b"2", b"Reject once", b"Denied")]:
             os.write(fd, b"\t")
-            read(fd, b"Reject once")
+            options = read(fd, b"ID  reject_once")
+            assert b"ID  allow_once" in options and b"Reject once" in options
+            os.write(fd, b"3\r")
             os.write(fd, choice)
             read(fd, b"Confirm  " + label)
             os.write(fd, b"\r")
@@ -137,9 +141,21 @@ def exercise(root, env):
                         signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+    (root / "ambiguous").touch()
+    with terminal(env, "attach", "--thread", thread) as (fd, proc):
+        read(fd, b"Write a message")
+        os.write(fd, b"ambiguous\r")
+        read(fd, b"Pending")
+        os.write(fd, b"\t")
+        read(fd, b"Read only")
+        os.write(fd, b"2\r")
+        os.write(fd, b"\x1b")
+        read(fd, b"Write a message")
+    assert "Inspect fixture" in daemon("decide")
     events = (root / "events").read_text().splitlines()
-    assert events.count("session/prompt") == events.count("session/cancel") == 2, events
-    assert events.count("allow_once") == events.count("reject_once") == 1, events
+    assert events.count("session/prompt") == 3, events
+    assert events.count("session/cancel") == 2, events
+    assert [e for e in events if e.endswith("_once")] == ["allow_once", "reject_once"], events
 
 
 def run(root):

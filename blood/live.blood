@@ -12,7 +12,9 @@ struct Live {
   active: bool = true,
   review: bool = false,
   choice: u64 = 0,
-  displayed: u64 = 0,
+  displayed_id: str = "",
+  displayed_label: str = "",
+  displayed_request: str = "",
   width: u16 = 0,
   height: u16 = 0,
   notice: str = "",
@@ -157,7 +159,7 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
     s.choice = 0
     s.review = false
   }
-  s.displayed = s.choice
+  s.displayed_id = ""
   s.width = width
   s.height = height
   s.epoch = s.client.epoch
@@ -183,6 +185,35 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
   let paper = colors.paper
   let ink = colors.ink
   let normal = colors.normal
+  if s.review && !s.client.pending.is_empty() {
+    v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
+      masthead(target, colors, mut v)
+      let request = s.client.pending[0]
+      v.text("Request  ${clean(request.summary)}", .{ foreground: ink, bold: true })
+      if !reviewable(request, width) {
+        v.text("Read only   Cannot show choices", .{ bold: true })
+        v.text("Check options with the operator")
+        v.text("Esc back   ^Q quit")
+      } else if s.choice > 0 && s.choice <= request.options.len() {
+        let option = request.options[s.choice - 1]
+        v.text("Confirm  ${option.label}", .{ reverse: true, bold: true })
+        v.text("ID  ${option.id}")
+        v.text("Enter confirms   Esc back")
+        s.displayed_request = request.id.clone()
+        s.displayed_id = option.id.clone()
+        s.displayed_label = option.label.clone()
+      } else {
+        v.text("Pending   Choose an option")
+        for i in 0..request.options.len() {
+          let option = request.options[i]
+          v.text("${i + 1}  ${option.label}", .{ bold: true })
+          v.text("ID  ${option.id}")
+        }
+        v.text("Esc back   ^Q quit")
+      }
+    }
+    return
+  }
   v.col(tui.Box { width: .Fill, height: .Fill, background: paper, padding: .x(1) }) { mut v =>
     masthead(target, colors, mut v)
     v.text(clean(s.client.title), .{ bold: true })
@@ -205,29 +236,40 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
       v.text("Request  ${clean(s.client.pending[0].summary)}", .{ foreground: ink, bold: true })
     }
     v.text(status(s), .{ foreground: ink })
-    if s.review && !s.client.pending.is_empty() {
-      let opts = s.client.pending[0].options
-      if s.choice == 0 {
-        v.text("1  ${clean(opts[0].label)}", .{ bold: true })
-        if opts.len() > 1 { v.text("2  ${clean(opts[1].label)}", .{ bold: true }) }
-      } else {
-        v.text("Confirm  ${clean(opts[s.choice - 1].label)}", .{ reverse: true })
-      }
-      v.text("Enter confirms   Esc back")
-    } else {
-      tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper, foreground: normal, placeholder_color: normal })
-      if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
-      else { v.text("Enter send Tab review ^K stop ^Q quit") }
-    }
+    tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper, foreground: normal, placeholder_color: normal })
+    if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
+    else { v.text("Enter send Tab review ^K stop ^Q quit") }
   }
 }
 
-fn reviewable(p: botlib.client.Pending, width: u16) -> bool {
-  if p.options.is_empty() || p.options.len() > 2 || p.summary.trim().is_empty()
-    || terminal.has_term_hazard(p.summary) || p.summary.len() + 11 > width.to_u64() { return false }
-  for option in p.options {
-    if option.label.trim().is_empty() || terminal.has_term_hazard(option.label)
-      || option.label.len() + 11 > width.to_u64() { return false }
+// Compare labels conservatively. Only the original option ID is sent to botlib.
+fn visible_label(label: str) -> str {
+  if label.trim() != label || label.contains("  ") { return "" }
+  let out = std.bytes.Bytes.new()
+  for i in 0..label.len() {
+    let b = label.byte(i)
+    if b < 32 || b > 126 { return "" }
+    if b >= 'A' && b <= 'Z' { b += 32 }
+    if b == '0' { b = 'o' }
+    if b == '1' || b == 'i' { b = 'l' }
+    if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { out.push_byte(b) }
   }
-  p.options.len() == 1 || p.options[0].label != p.options[1].label
+  std.bytes.Bytes.into_str_lossy(move out)
+}
+
+fn reviewable(p: botlib.client.Pending, width: u16) -> bool {
+  if p.id.trim().is_empty() || p.options.is_empty() || p.options.len() > 2 || p.summary.trim().is_empty()
+    || terminal.has_term_hazard(p.summary) || p.summary.len() + 11 > width.to_u64() { return false }
+  let previous = ""
+  let previous_id = ""
+  for option in p.options {
+    if option.label.len() + 11 > width.to_u64() || option.id.len() + 6 > width.to_u64() { return false }
+    let id = visible_label(option.id)
+    if id.is_empty() || id == previous_id { return false }
+    previous_id = id
+    let visible = visible_label(option.label)
+    if visible.is_empty() || visible == previous { return false }
+    previous = visible
+  }
+  true
 }

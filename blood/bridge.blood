@@ -29,25 +29,29 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
         return s.client.cancel(s.epoch, uuid()?, turn)
       }
       if code == terminal.KEY_TAB && !s.client.pending.is_empty() {
-        if reviewable(s.client.pending[0], s.width) {
-          s.review = !s.review
-          s.choice = 0
-        } else { s.notice = "Open request in botui" }
+        s.review = !s.review
+        s.choice = 0
+        s.displayed_id = ""
         return empty
       }
       if s.review {
         if code == terminal.KEY_ESCAPE { s.review = false; s.choice = 0 }
-        if mods != 0 { return empty }
-        if code == '1' { s.choice = 1; s.displayed = 0 }
-        if code == '2' && s.client.pending[0].options.len() >= 2 { s.choice = 2; s.displayed = 0 }
-        if code == terminal.KEY_ENTER && s.choice > 0 && s.displayed == s.choice {
-          let id = s.client.pending[0].id.clone()
-          let option = s.client.pending[0].options[s.choice - 1].id.clone()
+        if mods != 0 || !reviewable(s.client.pending[0], s.width) { return empty }
+        if code == terminal.KEY_ENTER && s.choice > 0 && s.choice <= s.client.pending[0].options.len() {
+          let p = s.client.pending[0]
+          let option = p.options[s.choice - 1]
           s.choice = 0
+          if s.displayed_request != p.id || s.displayed_id != option.id || s.displayed_label != option.label {
+            return empty
+          }
           s.review = false
           s.receipt = "Decision recorded"
-          return s.client.answer(s.epoch, uuid()?, id, option)
+          return s.client.answer(s.epoch, uuid()?, s.displayed_request, s.displayed_id)
         }
+        s.displayed_id = ""
+        s.choice = 0
+        if code == '1' { s.choice = 1 }
+        if code == '2' && s.client.pending[0].options.len() >= 2 { s.choice = 2 }
       } else if s.editor.handle_key(tui.KeyEvent { code, mods, kind }) == tui.InputAction.Submit {
         let message = s.editor.text()
         if !message.trim().is_empty() {
