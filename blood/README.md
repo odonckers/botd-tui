@@ -11,7 +11,7 @@ blood build -o ./pulse
 ./pulse --fixture
 ```
 
-In a terminal at least 34×10, press **Tab**, **d**, then **Enter**. Check for **Reviewed** and quit with **Ctrl+Q**. The fixture runs entirely in memory.
+In a terminal at least 34×10, press **Tab**, lowercase **d**, then **Enter** to deny. To approve instead, use lowercase **a** in place of **d**. Check for **Reviewed** and quit with **Ctrl+Q**. The fixture runs entirely in memory.
 
 ## Select a conversation
 
@@ -63,7 +63,7 @@ The first session should show its previous history when reopened. Save any unsen
 
 History keeps the first visible row in place as messages arrive. Only Esc exits history. Page Down at the latest row, resize and refreshed snapshots leave the composer locked. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
 
-Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or messages outside the loaded window. Focus loss and resize clear the choice. Bracketed paste only edits the composer. The offline fixture uses A and D for its two synthetic labels. It consumes intents in memory.
+Only short summaries with one or two distinct visible option labels can be answered. Pulse shows the full option ID beside its label in review and repeats it at confirmation. It checks the displayed request ID, option ID, label and client epoch again before sending. Numeric review requires printable ASCII labels and IDs. It refuses leading, trailing or repeated spaces and compares labels without punctuation, spaces or case, grouping 0 with O and 1 with I and L. Duplicate IDs and unsupported, clipped or indistinguishable choices stay read-only. Unknown numbers clear the selection. Tab opens the explanation and Esc returns to the draft. Verify unclear options with the operator before answering. Use BotUI for full details or messages outside the loaded window. Focus loss and resize clear the choice. Bracketed paste only edits the composer.
 
 Use `NO_COLOR=1` for terminal defaults. Below 34×10 only resize and quit are available.
 

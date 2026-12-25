@@ -8,8 +8,8 @@ class Replay(unittest.TestCase):
     def test_partial_repaint(self):
         screen = Screen(34, 10)
         screen.feed(b"\x1b[9;2H\x1b[1;7mApprove? Enter confirms\x1b[?25l")
-        screen.feed(b"\x1b[9;3H approve   D deny\x1b[22;27;39m\x1b[K")
-        self.assertTrue(all(c.reverse for c in screen.find("A approve   D deny")))
+        screen.feed(b"\x1b[9;2Ha approve   d deny\x1b[22;27;39m\x1b[K")
+        self.assertTrue(all(c.reverse for c in screen.find("a approve   d deny")))
         self.assertNotIn("confirms", screen.text())
         self.assertFalse(screen.visible)
 

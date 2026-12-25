@@ -13,7 +13,7 @@ blood build -o ./pulse
 ./pulse --fixture
 ```
 
-Look for **FIXTURE** and **Allow file access?** Press **Tab**, then **d**. Check **Deny? Enter confirms** and press **Enter**. The request now reads **Reviewed**. Press **Ctrl+Q** to quit. The fixture keeps your answer in memory and never contacts botd.
+Look for **FIXTURE** and **Allow file access?** Press **Tab**, then lowercase **d**. Check **Deny? Enter confirms** and press **Enter**. The request now reads **Reviewed**. Press **Ctrl+Q** to quit. The fixture keeps your answer in memory and never contacts botd.
 
 <a id="use"></a>
 

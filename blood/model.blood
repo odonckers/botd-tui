@@ -123,7 +123,7 @@ fn draw(mut s: Workspace, mut v: tui.View<Intent>) {
         let label = match s.choice {
           .Approve => "Approve? Enter confirms",
           .Deny => "Deny? Enter confirms",
-          _ => "A approve   D deny",
+          _ => "a approve   d deny",
         }
         v.text(if s.active { label } else { "Inactive" }, .{ reverse: s.active, bold: true })
         v.text(if s.active { "Esc back   Ctrl-Q quit" } else { "Ctrl-Q quit" })

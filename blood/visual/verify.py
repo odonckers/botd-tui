@@ -107,7 +107,9 @@ def exercise(size, mode, panels):
         editor = screen.find("Write a message")
         assert screen.visible and screen.rows[screen.y][screen.x] is editor[0]
         panels.append(panel(title + " · Request", screen))
-        update(screen, fd, b"\ta", b"confirms")
+        update(screen, fd, b"\t", b"approve")
+        assert all(c.reverse for c in screen.find("a approve   d deny"))
+        update(screen, fd, b"a", b"confirms")
         selection = screen.find("Approve? Enter confirms")
         assert not screen.visible and all(c.reverse for c in selection)
         palette(screen, mode)

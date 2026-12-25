@@ -19,8 +19,8 @@ Open the local HTML to compare the same actions across palettes. Omit `--html` f
 | Fixture | Visible contract |
 | --- | --- |
 | 34×10 and 96×24 | `[\|_ Pulse`, task and tool, full `Request  Allow file access?`, cursor at the composer |
-| Tab, A | Entire `Approve? Enter confirms` in reverse video, editor cursor hidden |
-| Focus out, A, Enter, focus in, Enter, D | Old choice cleared. Only the newly selected denial can be confirmed |
+| Tab, `a` | Entire `Approve? Enter confirms` in reverse video, editor cursor hidden |
+| Focus out, `a`, Enter, focus in, Enter, `d` | Old choice cleared. Only the newly selected denial can be confirmed |
 | Enter | `Request  Reviewed`, `Fixture: denied`, cursor restored |
 | 33×9 | Resize instruction, no actionable request |
 | Missing named route at 96×24 | Explicit `Error: set PULSE_ROUTE` on the PTY and exit 1 |
