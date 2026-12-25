@@ -2,11 +2,9 @@
 
 Pulse is a terminal client for [botd](https://botd.sh/). Follow one conversation and review pending requests in Rex or another terminal.
 
-The Blood client is a **source preview** for disposable sessions. Start offline below. For everyday use, keep [your existing client](#return-to-your-existing-client).
+## Try Pulse offline
 
-## Try it from source
-
-On Linux x86-64, put [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and Clang 19 on your `PATH`. Use a terminal at least 34 columns wide and 10 rows tall. From the repository root, run
+Install [Blood 0.0.22](https://github.com/anomalyco/blood/releases/tag/v0.0.22) and the Xcode command line tools on macOS arm64 or Clang 19 on Linux x86-64. In a terminal at least 34 columns by 10 rows, run from the repository root
 
 ```sh
 cd blood
@@ -15,19 +13,28 @@ blood build -o ./pulse
 ./pulse --fixture
 ```
 
-Look for **FIXTURE** and **Allow file access?** Press **Tab**, then **d**. Check **Deny? Enter confirms** and press **Enter**. The request now reads **Reviewed**. Press **Ctrl+Q** to quit. The fixture keeps your answer in memory and never contacts botd.
+Look for **FIXTURE** and **Allow file access?** Press **Tab**, then lowercase **d**. Check **Deny? Enter confirms** and press **Enter**. The request now reads **Reviewed**. Press **Ctrl+Q** to quit. The fixture keeps your answer in memory and never contacts botd.
 
 <a id="use"></a>
 
 ## Open a live conversation
 
-Use a disposable local daemon with synthetic requests. Pulse opens its local Unix socket directly. See [socket paths and the optional bridge](blood/README.md#select-a-conversation). If you need a test daemon, the [live Linux test](blood/README.md#live-linux-test) starts one and exercises both answers automatically.
+Use a running local botd under the same user and with the same XDG directories. Pulse connects directly to its Unix socket. You can leave the botd CLI off your PATH. From `blood/`, run
 
-From `blood/`, run `./pulse` to open the local `chief` conversation. To open a specific thread, set `THREAD_ID` to its full UUID and run
+```sh
+unset PULSE_LOCAL
+./pulse
+```
+
+Check for **local / chief**. Quit with **Ctrl+Q** before switching. To open a standalone session, set `THREAD_ID` to its full UUID and run
 
 ```sh
 ./pulse attach --thread "$THREAD_ID"
 ```
+
+Widen the terminal if needed to check the full UUID in the header before sending. To switch sessions, quit and run `./pulse attach --thread "$SECOND_THREAD_ID"` with the other UUID. Reopen the first UUID to verify its history.
+
+Older daemons may report `unknown_method` for `subscribe_management` when opening a bot by name. [Attaching by UUID](blood/README.md#select-a-conversation) uses thread subscriptions directly.
 
 ## Review requests
 
@@ -53,8 +60,7 @@ If you see **Outcome unknown**, **do not resend**. Save the command ID, thread U
 
 Quit Pulse with **Ctrl+Q**. Return to your usual shell and daemon. The local build leaves your installed commands and BotUI settings in place.
 
-- **Published botd v0.2.0** ships separate `bot` and `botd` commands. Run `bot` to open the terminal. See the [release guide](https://github.com/odonckers/botd/blob/v0.2.0/docs/install.md#start).
-- **Rust BotUI** uses the package name `botd-tui`. Run your installed `botui` and press **?** for help. To check this checkout with Rust 1.99.1, run `cargo run --locked --bin botui -- --help` from the repository root.
+If you use Rust BotUI, run `botui` and press **?** for help.
 
 <a id="conversation"></a>
 <a id="conversation-tabs"></a>
@@ -97,7 +103,7 @@ BotUI accepts and ignores the old `[tui]` keys `border` and `panes`.
 
 ## Contributing
 
-Pulse uses botlib over Wire. The local bridge still uses Rust. botd owns decisions and history. See [connection handling](blood/README.md#ownership-and-recovery) and [remaining work](blood/README.md#remaining-qualification).
+Pulse uses botlib over Wire. botd owns decisions and history. See [recovery](blood/README.md#ownership-and-recovery) and [Pulse checks](blood/README.md#checks).
 
 <a id="how-botui-uses-botd-client"></a>
 <a id="checking-local-startup-on-linux"></a>
