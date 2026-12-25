@@ -1,6 +1,12 @@
 namespace pulse
 
+@derive(Copy, std.Eq)
+enum Composer { Editing, Paused, Resuming }
+
 struct Live {
+  composer: Composer = .Editing,
+  resolutions: u64 = 0,
+  cancellations: u64 = 0,
   client: botlib.client.Client,
   editor: tui.TextInputState,
   epoch: u64 = 0,
@@ -270,13 +276,37 @@ fn browse(mut s: Live, code: u32, mods: u8) -> bool {
   true
 }
 
+fn pause_draft(mut s: Live) {
+  if !s.editor.text().is_empty() { s.composer = .Paused }
+}
+
+// Never let input from a disappearing review fall through to the draft.
+fn invalidate_review(mut s: Live) {
+  if s.review { s.composer = .Paused }
+  s.review = false
+  s.choice = 0
+}
+
 fn thread(mut s: Live, mut v: tui.View<Intent>) {
   let width = v.width()
   let height = v.height()
-  // Epochs invalidate actions even for ordinary transcript events. Only Esc exits history.
+  // An explicit return to the editor takes effect only on a fresh frame.
+  if s.composer == .Resuming { s.composer = .Editing }
+  if s.epoch != s.client.epoch {
+    // Decisions and cancellations also reach clients outside review. Keep
+    // ordinary transcript updates from interrupting someone typing a draft.
+    let stops = 0u64
+    for t in s.client.turns {
+      if t.interrupted || t.phase == "cancelled" || t.outcome == "interrupted" { stops += 1 }
+    }
+    if !s.client.live || s.resolutions != s.client.resolved.len() || s.cancellations != stops {
+      pause_draft(mut s)
+    }
+    s.resolutions = s.client.resolved.len()
+    s.cancellations = stops
+  }
   if width != s.width || height != s.height || s.epoch != s.client.epoch {
-    s.choice = 0
-    s.review = false
+    invalidate_review(mut s)
   }
   s.displayed_id = ""
   s.width = width
@@ -367,7 +397,8 @@ fn thread(mut s: Live, mut v: tui.View<Intent>) {
       return
     }
     tui.text_input(mut v, "message", mut s.editor, "Write a message", .{ background: paper, foreground: normal, placeholder_color: normal })
-    if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
+    if s.composer == .Paused { v.text("Paused   Esc resume   ^Q quit", .{ bold: true }) }
+    else if width < 39 { v.text("Enter send Tab review ^K ^Q quit") }
     else if width >= 55 && tail > 0 { v.text("Enter send Tab review PgUp history ^K stop ^Q quit") }
     else { v.text("Enter send Tab review ^K stop ^Q quit") }
   }
