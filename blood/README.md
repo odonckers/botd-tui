@@ -54,12 +54,15 @@ The first session should show its previous history when reopened. Save any unsen
 | --- | --- |
 | Page Up / Page Down | Browse older or newer rows loaded for this thread |
 | Esc in history | Return to the latest messages and restore the draft |
-| Enter | Submit a nonblank draft once |
+| Enter | Submit a nonblank draft once when **Enter send** is visible |
+| Esc when paused | Resume editing the saved draft |
 | Tab | Review the first pending request |
 | 1 or 2, then Enter | Select the displayed option and confirm after its label appears |
 | Esc | Leave review without sending |
 | Ctrl-K | Interrupt a running or starting turn, otherwise cancel a queued turn |
 | Ctrl-Q or Ctrl-C | Restore the terminal and exit |
+
+If a review closes unexpectedly, Pulse pauses input. A decision, cancellation or reconnect also pauses an existing draft. While **Paused** is visible, typing, paste and Enter leave the draft unchanged. Press **Esc**, wait for **Enter send**, then check the thread and text before sending.
 
 History keeps the first visible row in place as messages arrive. Only Esc exits history. Page Down at the latest row, resize and refreshed snapshots leave the composer locked. Return to live view before editing, pasting, sending, interrupting or answering. The daemon snapshot limits how far back you can read.
 

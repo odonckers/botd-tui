@@ -38,7 +38,11 @@ def peer():
         elif method == "session/cancel":
             send(id=prompt, result=dict(stopReason="cancelled"))
         elif msg.get("id") == 500:
-            answer = msg["result"]["outcome"]["optionId"]
+            outcome = msg["result"]["outcome"]
+            if outcome["outcome"] == "cancelled":
+                # The daemon withdraws permission before sending session/cancel.
+                continue
+            answer = outcome["optionId"]
             text = {"allow_once": "Approved", "reject_once": "Denied"}[answer]
             send(method="session/update", params=dict(sessionId="fixture", update=dict(
                 sessionUpdate="agent_message_chunk", content=dict(type="text", text=text))))
@@ -76,6 +80,47 @@ def bridge_handle(proc):
     return os.fdopen(os.pidfd_open(int(child)), "rb", buffering=0)
 
 
+def shared_review(direct, thread):
+    # The same Enter must never migrate from a stale confirmation to the draft.
+    args = ("attach", "--thread", thread)
+    with terminal(direct, *args) as (a, _), terminal(direct, *args) as (b, observer):
+        for fd in (a, b):
+            read(fd, b"Pending")
+        os.write(b, b"saved-draft")
+        read(b, b"saved-draft")
+        os.write(b, b"\t2")
+        read(b, b"Confirm  Reject once")
+        os.write(a, b"\t1")
+        read(a, b"Confirm  Allow once")
+        os.write(a, b"\r")
+        read(a, b"Approved")
+        read(b, b"Approved")
+        os.write(b, b"\r2\r\x1b[200~wrong\x1b[201~")
+        os.write(a, b"\x0b")
+        assert b"saved-draft" not in read(a, b"Idle")
+        read(b, b"Idle")
+        os.write(b, b"\x1b")
+        read(b, b"Enter send")
+        os.write(b, b"-resumed\r")
+        assert b"saved-draft-resumed" in read(a, b"Pending")
+        read(b, b"Pending")
+        os.write(b, b"second-draft")
+        read(b, b"second-draft")
+        os.write(b, b"\t1")
+        read(b, b"Confirm  Allow once")
+        os.write(a, b"\x0b")
+        read(a, b"Idle")
+        read(b, b"Idle")
+        os.write(b, b"\r\r")
+        os.write(b, b"\x1b")
+        read(b, b"Enter send")
+        os.write(b, b"-kept")
+        read(b, b"-kept")
+        resize(b, 16, 70)
+        observer.send_signal(signal.SIGWINCH)
+        read(b, b"second-draft-kept")
+
+
 def exercise(root, env):
     def daemon(*args):
         return subprocess.check_output(["botd", *args], cwd=root, env=env,
@@ -92,7 +137,12 @@ def exercise(root, env):
         if sys.platform == "linux":
             with bridge_handle(proc) as handle:
                 signal.pidfd_send_signal(handle.fileno(), signal.SIGTERM)
-            assert b"Reconnected" in read(fd, b"unsent")
+            frame = read(fd, b"Esc resume")
+            assert b"Reconnected" in frame and b"unsent" in frame
+            os.write(fd, b"\r2\r")
+            resize(fd, 16, 70)
+            proc.send_signal(signal.SIGWINCH)
+            assert b"unsent" in read(fd, b"Esc resume")
 
     thread = daemon("new", "--project", str(root), "--model", "fixture/default", "probe").strip()
     for _ in range(60):
@@ -168,6 +218,9 @@ def exercise(root, env):
                         signal.pidfd_send_signal(handle.fileno(), signal.SIGKILL)
                     except ProcessLookupError:
                         pass
+    shared = daemon("new", "--project", str(root), "--model", "fixture/default", "shared").strip()
+    shared_review(direct, shared)
+    assert "Inspect fixture" not in daemon("decide")
     (root / "ambiguous").touch()
     with terminal(direct, "attach", "--thread", thread) as (fd, proc):
         read(fd, b"Write a message")
@@ -180,9 +233,9 @@ def exercise(root, env):
         read(fd, b"Write a message")
     assert "Inspect fixture" in daemon("decide")
     events = (root / "events").read_text().splitlines()
-    assert events.count("session/prompt") == 3, events
-    assert events.count("session/cancel") == 2, events
-    assert [e for e in events if e.endswith("_once")] == ["allow_once", "reject_once"], events
+    assert events.count("session/prompt") == 5, events
+    assert events.count("session/cancel") == 4, events
+    assert [e for e in events if e.endswith("_once")] == ["allow_once", "reject_once", "allow_once"], events
 
 
 def run(root):

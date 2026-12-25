@@ -9,9 +9,9 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
   let empty = std.bytes.Bytes.new()
   match ev {
     .Focus { gained } => { s.active = gained; s.choice = 0 },
-    .Resize { .. } => { s.choice = 0; s.review = false },
+    .Resize { .. } => invalidate_review(mut s),
     .Paste { span } => {
-      if writable(s) && !s.review {
+      if writable(s) && !s.review && s.composer == .Editing {
         let off = span.off.to_u64()
         s.editor.paste(std.text.from_utf8_lossy(rx[off..off + span.len.to_u64()]))
       }
@@ -22,21 +22,32 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
       if kind == terminal.KEY_REPEAT && (s.review || code == terminal.KEY_ENTER || code == terminal.KEY_TAB || mods != 0) {
         return empty
       }
+      if s.composer != .Editing {
+        if code == terminal.KEY_ESCAPE && mods == 0 { s.composer = .Resuming }
+        return empty
+      }
       s.notice = ""
       if mods == terminal.MOD_CTRL && code == 'k' {
         let turn = turn_id(s.client)
         if turn.is_empty() { s.notice = "No active turn"; return empty }
+        pause_draft(mut s)
         s.receipt = "Cancellation requested"
         return s.client.cancel(s.epoch, uuid()?, turn)
       }
       if code == terminal.KEY_TAB && !s.client.pending.is_empty() {
+        if s.review { s.composer = .Resuming }
         s.review = !s.review
         s.choice = 0
         s.displayed_id = ""
         return empty
       }
       if s.review {
-        if code == terminal.KEY_ESCAPE { s.review = false; s.choice = 0 }
+        if code == terminal.KEY_ESCAPE && mods == 0 {
+          s.review = false
+          s.choice = 0
+          s.composer = .Resuming
+          return empty
+        }
         if mods != 0 || !reviewable(s.client.pending[0], s.width) { return empty }
         if code == terminal.KEY_ENTER && s.choice > 0 && s.choice <= s.client.pending[0].options.len() {
           let p = s.client.pending[0]
@@ -46,6 +57,7 @@ fn handle(mut s: Live, ev: terminal.Event, rx: [u8]) -> std.bytes.Bytes needs { 
             return empty
           }
           s.review = false
+          pause_draft(mut s)
           s.receipt = "Decision recorded"
           return s.client.answer(s.epoch, uuid()?, s.displayed_request, s.displayed_id)
         }
@@ -243,8 +255,8 @@ fn attach(cmd: Command) -> u8 needs {
     if quit && s.client.unknown.is_empty() { return 0 }
     if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
       || !s.client.error.is_empty() || attempt == 1 { break }
-    s.review = false
-    s.choice = 0
+    invalidate_review(mut s)
+    pause_draft(mut s)
     s.receipt = ""
     s.notice = "Reconnected"
   }

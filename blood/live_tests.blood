@@ -99,7 +99,7 @@ test "bare Pulse resolves local chief and explicit hosts stay selected" {
   assert exact.client.target is .None && exact.client.thread == id
 }
 
-test "reconnecting never exposes a replacement server or role" {
+test "reconnecting keeps drafts bound to the same server, log, role and thread" {
   let s = live("01941234-0abc-7000-8000-111111111111")
   s.client.host = botlib.client.Host { server: "fixture", log_id: "one", role: "operator" }
   s.client.live = true
@@ -110,6 +110,15 @@ test "reconnecting never exposes a replacement server or role" {
   s.client.host.log_id = "one"
   s.client.host.role = "observer"
   assert !same_identity(mut s)
+  s.client.host.role = "operator"
+  s.client.host.server = "replacement"
+  assert !same_identity(mut s)
+  s.client.host.server = "fixture"
+  s.editor.paste("unsent")
+  pause_draft(mut s)
+  s.client.thread = "01941234-0abc-7000-8000-222222222222"
+  assert !same_identity(mut s)
+  assert s.composer == .Paused && s.editor.text() == "unsent"
 }
 
 test "unknown outcomes forbid more actions" {
@@ -331,5 +340,66 @@ test "recorded Wire items never turn history keys into live commands" {
     assert writable(s)
     s.client.host.log_id = "other"
     assert !same_identity(mut s)
+  }
+}
+
+test "invalidated review keeps stale input out of the draft until resume is drawn" {
+  provide { std.sys.Host } {
+    let s = live("thread")
+    s.client.live = true
+    s.client.exists = true
+    s.client.host.role = "operator"
+    s.client.pending.push(botlib.client.Pending {
+      id: "r", turn: "t", agent: false, summary: "Read file",
+      options: [botlib.client.Choice { id: "ok", label: "Allow" }],
+    })
+    let app = tui.TestApp.new<Intent>(80, 15)
+    app.draw { mut v => thread(mut s, mut v) }
+    s.editor.paste("unsent")
+    press(mut s, terminal.KEY_TAB)
+    press(mut s, '1')
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Confirm  Allow")
+    app.resize(34, 10)
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Esc resume") && app.contains("unsent")
+    press(mut s, '2')
+    press(mut s, terminal.KEY_ENTER)
+    press(mut s, terminal.KEY_ESCAPE)
+    press(mut s, terminal.KEY_ENTER)
+    assert s.editor.text() == "unsent" && s.client.inflight.is_empty()
+    app.draw { mut v => thread(mut s, mut v) }
+    assert app.contains("Enter send")
+    press(mut s, 'x')
+    assert s.editor.text() == "unsentx"
+  }
+}
+
+test "shared cancellations and decisions pause drafts but ordinary messages do not" {
+  provide { std.sys.Host } {
+    let s = live("thread")
+    s.client.live = true
+    s.client.exists = true
+    s.client.host.role = "operator"
+    let app = tui.TestApp.new<Intent>(80, 15)
+    app.draw { mut v => thread(mut s, mut v) }
+    s.editor.paste("local")
+    s.client.items.push(botlib.client.Item { id: "i", turn: "t", kind: "user_message", text: "peer", status: "" })
+    s.client.epoch += 1
+    app.draw { mut v => thread(mut s, mut v) }
+    press(mut s, 'x')
+    assert s.editor.text() == "localx"
+    s.client.turns.push(botlib.client.Turn { id: "t", phase: "cancelled" })
+    s.client.epoch += 1
+    app.draw { mut v => thread(mut s, mut v) }
+    press(mut s, terminal.KEY_ENTER)
+    assert app.contains("Esc resume")
+    press(mut s, terminal.KEY_ESCAPE)
+    app.draw { mut v => thread(mut s, mut v) }
+    s.client.resolved.push(botlib.client.Resolved { id: "r", turn: "u", resolution: "expired" })
+    s.client.epoch += 1
+    app.draw { mut v => thread(mut s, mut v) }
+    press(mut s, terminal.KEY_ENTER)
+    assert app.contains("Esc resume") && s.editor.text() == "localx"
   }
 }
