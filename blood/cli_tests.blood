@@ -31,3 +31,15 @@ test "local socket follows absolute XDG roots only" {
   assert socket_path("", "relative", "/home") == "/home/.local/state/botd/run/server.sock"
   assert socket_path("", "", "relative") == ""
 }
+
+test "session lookup is explicit, scoped and separate from exact threads" {
+  assert parse(["sessions"]).mode != Mode.Invalid
+  assert parse(["--host", "lab", "sessions"]).host == "lab"
+  assert parse(["attach", "--session", "01941234"]).mode == Mode.Live
+  assert parse(["attach", "--thread", "01941234"]).mode == Mode.Invalid
+  assert parse(["attach", "--session", ""]).mode == Mode.Invalid
+  assert parse(["attach", "--session", "chief"]).mode == Mode.Invalid
+  assert parse(["attach", "--session", "0194-"]).mode == Mode.Invalid
+  assert parse(["attach", "--session", "01941234", "chief"]).mode == Mode.Invalid
+  assert parse(["sessions", "--fixture"]).mode == Mode.Invalid
+}

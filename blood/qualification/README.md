@@ -64,9 +64,9 @@ For rollback leave the runner off and continue using BotUI.
 | Case | Evidence |
 | --- | --- |
 | stale, reverse | Hold server frames while a second botd CLI client wins with reject or allow. Submit the opposite answer. Expect one resolution, one matching ACP answer, request_not_open and a fresh snapshot. |
-| invalidated | Deliver the other decision before Enter. Pulse sends no command. |
+| invalidated | Open a listed session. Deliver the other decision before Enter. Resume with Esc. Pulse sends no command. |
 | lost, message | Drop only the matching command response. Verify it accepted one event. Pulse exits 1 with unknown outcome, command ID, thread ID and do-not-resend guidance. Manual attach reaches the commit cursor on the same log with one ACP outcome or prompt and no replay. |
-| reconnect | Cut the bridge during confirmation. The draft survives a new snapshot on the same log. Review again and reject once. |
+| reconnect | Cut the bridge during confirmation. The draft survives a new snapshot on the same log. Press Esc to resume, review again and reject once. |
 | queue | Hold the ACP cancel acknowledgement. Ctrl-K interrupts the active turn, then cancels the distinct queued turn. Four accepted commands, settlement and one prompt after reattach. |
 | revoke | Revoke the paired operator during confirmation. One connection closes. Retry and fresh attach get unauthenticated and display access denial. The same request remains pending without an answer. |
 

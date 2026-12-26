@@ -1,17 +1,29 @@
 namespace pulse
 
 @derive(Copy, std.Eq)
-enum Mode { Live, Fixture, Help, Invalid }
+enum Mode { Live, Sessions, Fixture, Help, Invalid }
 
 struct Command {
   mode: Mode,
   host: str = "",
   bot: str = "",
   thread: str = "",
+  session: str = "",
 }
 
 fn name(value: str) -> bool {
   !value.trim().is_empty() && !value.starts_with("-")
+}
+
+fn session_prefix(id: str) -> bool {
+  if id.is_empty() || id.len() > 36 { return false }
+  for i in 0..id.len() {
+    let b = id.byte(i)
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+      if b != '-' { return false }
+    } else if !(b >= '0' && b <= '9') && !(b >= 'a' && b <= 'f') { return false }
+  }
+  true
 }
 
 fn parse(args: Vec<str>) -> Command {
@@ -26,6 +38,15 @@ fn parse(args: Vec<str>) -> Command {
     i = 2
   }
   if args.len() == i { return cmd }
+  if args.len() == i + 1 && args[i] == "sessions" {
+    cmd.mode = .Sessions
+    return cmd
+  }
+  if args.len() == i + 3 && args[i] == "attach" && args[i + 1] == "--session" {
+    if !session_prefix(args[i + 2]) { return Command { mode: .Invalid } }
+    cmd.session = args[i + 2].clone()
+    return cmd
+  }
   if args.len() == i + 3 && args[i] == "attach" && args[i + 1] == "--thread" {
     let id = args[i + 2]
     if id.len() != 36 { return Command { mode: .Invalid } }

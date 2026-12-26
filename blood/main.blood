@@ -65,7 +65,7 @@ fn launch() -> u8 needs { std.sys.Env, std.os.Libc, std.os.ExitCleanup, terminal
 pub fn main() -> u8 {
   provide { std.sys.Host, std.os.Libc, std.os.ExitCleanup, terminal.HostSys, terminal.TermWakeCtlSys } {
     let cmd = parse(std.os.args())
-    let usage = "Usage: pulse [--host NAME] [attach BOT | attach --thread UUID]\n       pulse --fixture   Offline keyboard preview"
+    let usage = "Usage: pulse [--host NAME] [sessions | attach BOT | attach --session ID | attach --thread UUID]\n       pulse --fixture   Offline keyboard preview"
     match cmd.mode {
       .Fixture => {
         let status = launch()
@@ -74,7 +74,7 @@ pub fn main() -> u8 {
       },
       .Help => { std.sys.Stdio.eprintln(usage); 0 },
       .Invalid => { std.sys.Stdio.eprintln(usage); 2 },
-      .Live => attach(cmd),
+      .Live | .Sessions => attach(cmd),
     }
   }
 }

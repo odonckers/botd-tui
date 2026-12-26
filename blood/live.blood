@@ -37,6 +37,9 @@ fn live(id: str) -> Live {
 fn selected(cmd: Command) -> Live {
   if !cmd.thread.is_empty() { return live(cmd.thread) }
   let host = if cmd.host.is_empty() { "local" } else { cmd.host.clone() }
+  if cmd.mode == Mode.Sessions || !cmd.session.is_empty() {
+    return Live { client: botlib.client.inventory(host), editor: tui.TextInputState.single_line() }
+  }
   let bot = if cmd.bot.is_empty() { "chief" } else { cmd.bot.clone() }
   Live { client: botlib.client.resolve(host, bot), editor: tui.TextInputState.single_line() }
 }

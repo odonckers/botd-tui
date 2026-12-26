@@ -34,12 +34,16 @@ Bot names require `subscribe_management`. If an older server returns `unknown_me
 
 ### Switch sessions
 
-Get two full session UUIDs from the same daemon, for example with `botd sessions --json` if its CLI is installed. Set `THREAD_ID` and `SECOND_THREAD_ID` to those values. Quit with **Ctrl+Q** between commands. Check each header against the requested UUID before typing.
+Run `./pulse sessions` to list standalone sessions. Set `THREAD_ID` and `SECOND_THREAD_ID` to two listed UUIDs. `--session` also accepts a unique lowercase UUID prefix. Missing or ambiguous IDs stop without opening a bot.
+
+Use the same `--host NAME` before each command on a named route. Each attachment checks the inventory again and binds the selected UUID and project to the same server, log and operator role. Use `--thread` with a full UUID for a worker or a daemon without management subscriptions.
+
+Quit with **Ctrl+Q** between commands. Check each header against the requested UUID before typing.
 
 ```sh
-./pulse attach --thread "$THREAD_ID"
-./pulse attach --thread "$SECOND_THREAD_ID"
-./pulse attach --thread "$THREAD_ID"
+./pulse attach --session "$THREAD_ID"
+./pulse attach --session "$SECOND_THREAD_ID"
+./pulse attach --session "$THREAD_ID"
 ```
 
 The first session should show its previous history when reopened. Save any unsent draft before quitting. To return to an installed client, quit and run its usual command. The build leaves installed binaries and settings alone.

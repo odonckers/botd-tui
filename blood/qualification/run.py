@@ -111,6 +111,10 @@ def exercise(root, env, case):
     thread = run("botd", "new", "--project", str(root), "--model", "fixture/default", *prompt)
     request = wait(pending) if prompt else None
     args = ("--host", "lab", "attach", "--thread", thread)
+    if case in ("invalidated", "reconnect"):
+        listing = run("pulse", "--host", "lab", "sessions")
+        assert thread in listing
+        args = ("--host", "lab", "attach", "--session", thread)
     failure = case in ("lost", "message", "revoke")
     with live.terminal(env, *args, exit_code=int(failure)) as (fd, _):
         read(fd, b"Pending" if prompt else b"Write a message", timeout=15)
@@ -125,7 +129,9 @@ def exercise(root, env, case):
             wait(lambda: answers() == [winner])
             if case == "invalidated":
                 read(fd, b"Denied")
-                os.write(fd, b"\rstill-here")
+                os.write(fd, b"\r\x1b")
+                read(fd, b"Enter send")
+                os.write(fd, b"still-here")
                 read(fd, b"still-here")
             else:
                 os.write(fd, b"\r")
@@ -167,10 +173,11 @@ def exercise(root, env, case):
             read(fd, b"draft-lab")
             choose(fd, "allow_once")
             (root / "cut").touch()
-            frame = read(fd, b"\x1b[?1049h", timeout=15)
-            if b"draft-lab" not in frame:
-                read(fd, b"draft-lab")
-            wait(lambda: len(wire("snapshot")) == 2)
+            frame = read(fd, b"Esc resume", timeout=15)
+            assert b"draft-lab" in frame and b"Confirm" not in frame
+            wait(lambda: len(wire("snapshot")) == 4)
+            os.write(fd, b"\r\x1b")
+            read(fd, b"Enter send")
             assert not commands() and pending() == request
             choose(fd, "reject_once")
             os.write(fd, b"\r")
@@ -217,8 +224,9 @@ def exercise(root, env, case):
             if failure:
                 assert wire("snapshot")[-1]["sequence"] >= reply["body"]["through"]
     if case in ("lost", "message", "queue", "reconnect"):
-        first, second = wire("hello")
-        assert first["log_id"] == second["log_id"]
+        greetings = wire("hello")
+        assert len(greetings) == (4 if case == "reconnect" else 2)
+        assert len({g["log_id"] for g in greetings}) == 1
     assert len(commands()) == {"invalidated": 0, "queue": 4}.get(case, 1)
     assert lines("events").count("session/prompt") == 1
     if prompt:
