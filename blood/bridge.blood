@@ -94,9 +94,9 @@ struct BridgeClock {
   beat: u64,
 }
 
-fn bridge_poll(mut child: std.sys.IoChild, mut c: botlib.client.Client, mut clock: BridgeClock, now: u64, mut buf: std.bytes.Bytes) -> botlib.local.Poll {
+fn bridge_poll(mut child: std.sys.IoChild, mut c: botlib.client.Client, mut clock: BridgeClock, now: u64, wait_ms: u64, mut buf: std.bytes.Bytes) -> botlib.local.Poll {
   buf.clear()
-  let n = try { child.read_stdout_within(mut buf, 0)? } catch {
+  let n = try { child.read_stdout_within(mut buf, wait_ms)? } catch {
     std.sys.IoError { kind, .. } => if kind == std.sys.IoKind.TimedOut { 1u64 } else { 0u64 },
   }
   if n == 0 { return .Closed }
@@ -115,6 +115,33 @@ fn bridge_poll(mut child: std.sys.IoChild, mut c: botlib.client.Client, mut cloc
     }
   } else if now - clock.received > 10000000000 { return .Closed }
   if buf.is_empty() { .Idle } else { .Progress }
+}
+
+fn poll_link(mut s: Live, mut local: botlib.local.Session, mut bridge: Option<std.sys.IoChild>,
+             mut clock: BridgeClock, now: u64, wait_ms: u64, mut buf: std.bytes.Bytes) -> botlib.local.Poll needs { std.os.Libc, std.sys.Process } {
+  if std.mem.replace(mut bridge, .None) is .Some(child) {
+    let step = bridge_poll(mut child, mut s.client, mut clock, now, wait_ms, mut buf)
+    abort_bridge(std.mem.replace(mut bridge, .Some(move child)))
+    step
+  } else {
+    std.mem.swap(mut s.client, mut local.client)
+    let step = local.poll(wait_ms)
+    std.mem.swap(mut s.client, mut local.client)
+    step
+  }
+}
+
+// Bound the entire lookup, even if the peer sends heartbeats without a catalog.
+fn load_sessions(mut s: Live, mut local: botlib.local.Session, mut bridge: Option<std.sys.IoChild>) -> bool needs { std.os.Libc, std.sys.Clock, std.sys.Process } {
+  let start = std.perf.now_ns()
+  let clock = BridgeClock { received: start, beat: start }
+  let buf = std.bytes.Bytes.new()
+  while !s.client.live {
+    let now = std.perf.now_ns()
+    if now - start >= 10000000000 { s.client.error = "timeout"; return false }
+    if poll_link(mut s, mut local, mut bridge, mut clock, now, 50, mut buf) is .Closed { return false }
+  }
+  true
 }
 
 // The view and the local session take turns owning one client. No transcript copy.
@@ -137,16 +164,7 @@ fn session(mut s: Live, mut local: botlib.local.Session, mut bridge: Option<std.
   while h.is_tty() {
     let now = h.now()
     let waiting = !s.client.inflight.is_empty()
-    let result = if std.mem.replace(mut bridge, .None) is .Some(child) {
-      let step = bridge_poll(mut child, mut s.client, mut clock, now, mut buf)
-      abort_bridge(std.mem.replace(mut bridge, .Some(move child)))
-      step
-    } else {
-      std.mem.swap(mut s.client, mut local.client)
-      let step = local.poll(0)
-      std.mem.swap(mut s.client, mut local.client)
-      step
-    }
+    let result = poll_link(mut s, mut local, mut bridge, mut clock, now, 0, mut buf)
     match result {
       .Closed => { s.disconnected = true; return false },
       .Progress => {
@@ -221,7 +239,9 @@ fn attach(cmd: Command) -> u8 needs {
   let s = selected(cmd)
   let wire = botlib.local.session(path, botlib.client.open(""))
   defer botlib.local.Session.close(move wire)
-  for attempt in 0..2 {
+  let lookup = cmd.mode == Mode.Sessions || !cmd.session.is_empty()
+  let attempts = if lookup { 3u64 } else { 2u64 }
+  for attempt in 0..attempts {
     s.disconnected = false
     let transport: Option<std.sys.IoChild> = if direct {
       std.mem.swap(mut s.client, mut wire.client)
@@ -246,6 +266,16 @@ fn attach(cmd: Command) -> u8 needs {
       .Some(move child)
     }
     defer abort_bridge(move transport)
+    if lookup && attempt == 0 {
+      if !load_sessions(mut s, mut wire, mut transport) { break }
+      if cmd.mode == Mode.Sessions { return list_sessions(s.client) }
+      let .Some(client) = select_session(s.client, cmd.session) else { return 1 }
+      // Only the first connection resolves a prefix. Reconnect the bound
+      // session on this route even if the inventory changes later.
+      if direct { wire.disconnect() }
+      s.client = move client
+      continue
+    }
     let quit = session(mut s, mut wire, mut transport)
     if direct {
       std.mem.swap(mut s.client, mut wire.client)
@@ -254,7 +284,7 @@ fn attach(cmd: Command) -> u8 needs {
     } else { s.client.lost() }
     if quit && s.client.unknown.is_empty() { return 0 }
     if !s.disconnected || s.bound.is_empty() || !s.client.unknown.is_empty()
-      || !s.client.error.is_empty() || attempt == 1 { break }
+      || !s.client.error.is_empty() || attempt + 1 == attempts { break }
     invalidate_review(mut s)
     pause_draft(mut s)
     s.receipt = ""

@@ -1,0 +1,35 @@
+namespace pulse
+
+fn plain(row: botlib.client.Thread) -> bool {
+  row.bot.is_empty() && row.task.is_empty()
+}
+
+fn list_sessions(c: botlib.client.Client) -> u8 needs { std.sys.Stdio } {
+  let found = false
+  for row in c.threads {
+    if !plain(row) { continue }
+    found = true
+    let title = clean(row.title)
+    let archived = if row.archived { " [archived]" } else { "" }
+    try { std.sys.Stdio.write_out("${row.id}  $title$archived\n")? } catch { std.sys.IoError { .. } => return 1 }
+  }
+  if !found { try { std.sys.Stdio.write_out("No sessions\n")? } catch { std.sys.IoError { .. } => return 1 } }
+  0
+}
+
+fn select_session(c: botlib.client.Client, prefix: str) -> Option<botlib.client.Client> needs { std.sys.Stdio } {
+  let id = ""
+  for row in c.threads {
+    if !plain(row) || !row.id.starts_with(prefix) { continue }
+    if !id.is_empty() {
+      std.sys.Stdio.eprintln("Error: ambiguous session ID. Give more of the UUID.")
+      return .None
+    }
+    id = row.id.clone()
+  }
+  if id.is_empty() {
+    std.sys.Stdio.eprintln("Error: no matching session. Run pulse sessions on the same host.")
+    return .None
+  }
+  c.reopen(c.epoch, id)
+}

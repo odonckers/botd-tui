@@ -1,4 +1,5 @@
 """Run bare Pulse with no bridge on PATH against a disposable Unix listener."""
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -49,6 +50,68 @@ def older_daemon(listener, env):
             assert peer.recv(1) == b""
 
 
+def sessions(listener, env):
+    first = "01941234-0abc-7000-8000-111111111111"
+    second = "01941234-0abc-7000-8000-222222222222"
+    project = "01941234-0abc-7000-8000-333333333333"
+    bot = "11941234-0abc-7000-8000-444444444444"
+    rows = [dict(id=first, title="One\nline", project=project, archived=False),
+            dict(id=second, title="Two", project=project, archived=True),
+            dict(id=bot, title="Standing", project=project, archived=False, bot=bot)]
+
+    def hello(peer, log=project):
+        peer.settimeout(3)
+        assert frame(peer)["type"] == "hello"
+        reply(peer, type="hello", protocol=1, server="test", role="operator",
+              log_id=log, heartbeat_ms=5000)
+
+    def catalog():
+        with listener.accept()[0] as peer:
+            hello(peer)
+            request = frame(peer)["body"]
+            assert request["method"] == "subscribe_management"
+            reply(peer, type="snapshot", subscription=request["subscription"],
+                  sequence=1, body=dict(kind="shell", threads=rows))
+
+    for args, code, expected in [
+        (["sessions"], 0, f"{first}  One line\n{second}  Two [archived]\n"),
+        (["attach", "--session", first[:8]], 1, "ambiguous session"),
+        (["attach", "--session", bot], 1, "no matching session"),
+    ]:
+        with subprocess.Popen(["pulse", *args], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+            catalog()
+            out, err = proc.communicate(timeout=4)
+            assert proc.returncode == code, (out, err)
+            if code:
+                assert not out and expected.encode() in err
+            else:
+                assert out == expected.encode(), out
+
+    with terminal(env, "attach", "--session", first, exit_code=1) as (fd, _):
+        catalog()
+        with listener.accept()[0] as peer:
+            hello(peer, log=second)
+            read(fd, b"changed")
+            assert peer.recv(1) == b""  # No subscription to the replacement.
+
+    for wanted in (first, second, first):
+        # Keep the peer open through Ctrl-Q and terminal restoration.
+        with ExitStack() as sockets, terminal(env, "attach", "--session", wanted[:25]) as (fd, _):
+            catalog()
+            peer = sockets.enter_context(listener.accept()[0])
+            hello(peer)
+            request = frame(peer)["body"]
+            assert request["target"] == dict(kind="thread", thread=wanted)
+            assert frame(peer)["type"] == "credit"
+            thread = dict(id=wanted, project=project, turns=[], requests=[], items=[])
+            reply(peer, type="snapshot", subscription=request["subscription"], sequence=2,
+                  body=dict(kind="thread", stream=dict(id=wanted, version=1, thread=thread)))
+            assert wanted.encode() in read(fd, b"Write a message")
+            os.write(fd, b"unsent")
+            read(fd, b"unsent")
+
+
 def exercise(root):
     env = dict(PATH=str(Path.cwd()), HOME=str(root), XDG_RUNTIME_DIR=str(root))
     path = root / "botd/server.sock"
@@ -69,6 +132,7 @@ def exercise(root):
             finally:
                 if proc.poll() is None:
                     proc.kill()
+        sessions(listener, env)
         older_daemon(listener, env)
         # Do not let a partial frame extend the initial hello deadline.
         with terminal(env, exit_code=1) as (master, proc):
